@@ -54,6 +54,7 @@ export const OPCIONES_UTILIDADES = [
   { id: "validacionQR", etiqueta: "Validación de QR" },
   { id: "operadores", etiqueta: "Operadores" },
   { id: "trafico", etiqueta: "Tráfico" },
+  { id: "atencionCliente", etiqueta: "Atención al Cliente" },
   { id: "inventario", etiqueta: "Inventario" },
   { id: "mantenimiento", etiqueta: "Mantenimiento" },
   { id: "comercial", etiqueta: "Comercial" },
@@ -81,6 +82,7 @@ const ICONOS = {
   analisisOperaciones: SVG(`<path d="M3 3v18h18"/><rect x="7" y="12" width="3" height="5"/><rect x="12" y="8" width="3" height="9"/><rect x="17" y="5" width="3" height="12"/>`),
   analisisGrafica: SVG(`<path d="M3 3v18h18"/><polyline points="6 15 10 11 13 13 20 6"/><line x1="15" y1="4" x2="15" y2="18" stroke-dasharray="2 2"/>`),
   trafico: SVG(`<circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>`),
+  atencionCliente: SVG(`<path d="M3 11a9 9 0 0 1 18 0v5a2 2 0 0 1-2 2h-2v-6h4"/><path d="M3 12h4v6H5a2 2 0 0 1-2-2z"/><path d="M19 18a4 4 0 0 1-4 3h-2"/>`),
   validacionQR: SVG(`<path d="M3 7V4a1 1 0 0 1 1-1h3"/><path d="M17 3h3a1 1 0 0 1 1 1v3"/><path d="M21 17v3a1 1 0 0 1-1 1h-3"/><path d="M7 21H4a1 1 0 0 1-1-1v-3"/><rect x="7" y="7" width="10" height="10" rx="1"/>`),
   // Renglones de la lista de RH
   solicitudes: SVG(`<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>`),
@@ -255,6 +257,14 @@ const OPCION_TRAFICO = {
   ]
 };
 
+// Atención al Cliente (2026-12-02): despacho, tránsito con ETA, en cliente y WhatsApp (atencionCliente.js).
+const OPCION_ATENCION = {
+  id: "atencionCliente",
+  etiqueta: "Atención al Cliente",
+  descripcion: "Despacho · Tránsito y ETA · En cliente · WhatsApp",
+  pantalla: "atencionCliente"
+};
+
 // Inventario (2026-10-24): catálogo de unidades del Adrematasa oficial (inventario.js).
 const OPCION_INVENTARIO = {
   id: "inventario",
@@ -268,15 +278,15 @@ const TABS_POR_ROL = {
   // no aporta nada, así que se oculta y entra directo a las tarjetas.
   empleado: [
     { id: "panel", etiqueta: "Panel" },
-    { id: "utilidades", etiqueta: "Utilidades", opciones: [RH_EMPLEADO, OPCION_QR, OPCION_OPERADORES, OPCION_TRAFICO, OPCION_INVENTARIO, OPCION_MANTENIMIENTO, OPCION_COMERCIAL, OPCION_ANALISIS, OPCION_GRAFICA] }
+    { id: "utilidades", etiqueta: "Utilidades", opciones: [RH_EMPLEADO, OPCION_QR, OPCION_OPERADORES, OPCION_TRAFICO, OPCION_ATENCION, OPCION_INVENTARIO, OPCION_MANTENIMIENTO, OPCION_COMERCIAL, OPCION_ANALISIS, OPCION_GRAFICA] }
   ],
   supervisor: [
     { id: "panel", etiqueta: "Panel" },
-    { id: "utilidades", etiqueta: "Utilidades", opciones: [rhConGrupos(SOLICITUDES, CONSULTA_SUPERVISOR), OPCION_QR, OPCION_OPERADORES, OPCION_TRAFICO, OPCION_INVENTARIO, OPCION_MANTENIMIENTO, OPCION_COMERCIAL, OPCION_ANALISIS, OPCION_GRAFICA] }
+    { id: "utilidades", etiqueta: "Utilidades", opciones: [rhConGrupos(SOLICITUDES, CONSULTA_SUPERVISOR), OPCION_QR, OPCION_OPERADORES, OPCION_TRAFICO, OPCION_ATENCION, OPCION_INVENTARIO, OPCION_MANTENIMIENTO, OPCION_COMERCIAL, OPCION_ANALISIS, OPCION_GRAFICA] }
   ],
   admin: [
     { id: "panel", etiqueta: "Panel" },
-    { id: "utilidades", etiqueta: "Utilidades", opciones: [rhConGrupos(SOLICITUDES_ADMIN, CONSULTA_ADMIN), OPCION_QR, OPCION_OPERADORES, OPCION_TRAFICO, OPCION_INVENTARIO, OPCION_MANTENIMIENTO, OPCION_COMERCIAL, OPCION_ANALISIS, OPCION_GRAFICA, OPCION_RENTABILIDAD] },
+    { id: "utilidades", etiqueta: "Utilidades", opciones: [rhConGrupos(SOLICITUDES_ADMIN, CONSULTA_ADMIN), OPCION_QR, OPCION_OPERADORES, OPCION_TRAFICO, OPCION_ATENCION, OPCION_INVENTARIO, OPCION_MANTENIMIENTO, OPCION_COMERCIAL, OPCION_ANALISIS, OPCION_GRAFICA, OPCION_RENTABILIDAD] },
     { id: "configuracion", etiqueta: "Configuración" }
   ]
 };

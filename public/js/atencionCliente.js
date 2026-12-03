@@ -1,0 +1,647 @@
+// ##########################################################################
+// PROYECTO: ADREMATASA INTERNO  (Codespace: adrematasa_interno)
+// RUTA:     /workspaces/adrematasa_interno/public/js/atencionCliente.js
+// ##########################################################################
+// Utilidades › Atención al Cliente (2026-12-02, pedido de Ivan).
+// Tres reportes del Adrematasa oficial que se pegan aquí (Ctrl+V):
+//   1) DESPACHO (patio, Laredo TX, despachado): citas por fecha, sin cita,
+//      citas vencidas, fecha máx. de salida vencida, temperatura de entrada
+//      fuera de lo programado y horas en patio.
+//   2) TRÁNSITO: ETA con los km y la posición que ya trae Adrematasa
+//      (km ÷ 55 km/h + 1 h de descanso cada 5 h) contra la cita. En reparto
+//      (destino con guion, ej. MTY-CUL-GDL) la parada actual se deduce por la
+//      posición GPS y se puede corregir con un clic (se guarda para todos).
+//   3) EN CLIENTE (arribo / esperando descarga): horas en cliente, estadía
+//      cobrable después de 48 h libres, llegada después de la cita.
+//   + Resumen por cliente con mensaje para WhatsApp (sin nombre de operador).
+// Se agrupa por "Cliente 2" (quien paga). Tránsito y En cliente no traen esa
+// columna: se toma del despacho (catálogo cliente → cliente 2 que se va
+// acumulando en atencion_cliente/clientes); si no aparece, se usa "Cliente".
+// Firestore: atencion_cliente/{despacho|transito|cliente} guarda el último
+// pegado (texto tal cual) para que todo el equipo vea lo mismo.
+// Quién la ve: tabla de accesos por área (Configuración › Acceso a Utilidades).
+import { db } from "./firebase-config.js";
+import { doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
+
+const COL = "atencion_cliente";
+const HORAS_LIBRES_CLIENTE = 48;   // estadía cobrable después de esto
+const VEL_KMH = 55;                // velocidad promedio para ETA
+const DESCANSO_CADA_H = 5;         // 1 h de descanso por cada 5 h de manejo
+const TOL_TEMP_PATIO = 5;          // °F: entrada vs programada
+const TOL_TEMP_CLIENTE = 3;        // °F: salida real vs programada
+const HORAS_PATIO_ALERTA = 100;
+const POS_VIEJA_MIN = 60;          // posición sin actualizar
+const ORIGEN = { lat: 27.4769, lng: -99.5164 }; // Nuevo Laredo
+// Paradas de reparto conocidas (destino con guion). Coordenadas aproximadas.
+const CIUDADES = [
+  { n: "MTY", a: ["MTY", "MONTERREY"], lat: 25.6866, lng: -100.3161 },
+  { n: "CUL", a: ["CUL", "CLN", "CULIACAN"], lat: 24.8091, lng: -107.394 },
+  { n: "GDL", a: ["GDL", "GUADALAJARA"], lat: 20.6597, lng: -103.3496 },
+  { n: "TPJ", a: ["TPJ", "TEPEJI", "TEPEJI DEL RIO"], lat: 19.9046, lng: -99.3424 },
+  { n: "VHS", a: ["VHS", "VILLAHERMOSA"], lat: 17.9892, lng: -92.9475 },
+  { n: "MEX", a: ["MEX", "MEXICO", "CDMX"], lat: 19.4326, lng: -99.1332 },
+  { n: "TULTITLAN", a: ["TULTITLAN"], lat: 19.645, lng: -99.169 },
+  { n: "QRO", a: ["QRO", "QUERETARO"], lat: 20.5888, lng: -100.3899 },
+  { n: "SLP", a: ["SLP", "SAN LUIS POTOSI"], lat: 22.1565, lng: -100.9855 }
+];
+
+const TABLAS = {
+  despacho: { titulo: "Despacho", requeridas: ["status", "remolque", "cliente", "fecha cita", "hora cita"] },
+  transito: { titulo: "En tránsito", requeridas: ["status", "remolque", "cliente", "posicion_actual", "actualizacion"] },
+  cliente: { titulo: "En cliente", requeridas: ["status", "remolque", "cliente", "arribo impo", "horas cliente"] }
+};
+
+// ---------------------------------------------------------------- utilerías
+const norm = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (v) => { const s = String(v ?? "").replace(/,/g, "").trim(); if (!/^-?\d+(\.\d+)?$/.test(s)) return null; return parseFloat(s); };
+const dd = (n) => String(n).padStart(2, "0");
+const DIAS = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+function fmtFH(ms, conDia = false) {
+  if (ms == null) return "—";
+  const d = new Date(ms), hoy = inicioDia(Date.now());
+  const dia = inicioDia(ms);
+  let f;
+  if (dia === hoy) f = "Hoy";
+  else if (dia === hoy + 864e5) f = "Mañana";
+  else f = (conDia ? DIAS[d.getDay()] + " " : "") + `${dd(d.getDate())}/${dd(d.getMonth() + 1)}`;
+  return `${f} ${dd(d.getHours())}:${dd(d.getMinutes())}`;
+}
+function inicioDia(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
+const horasTxt = (h) => (h == null ? "—" : h < 1 ? `${Math.round(h * 60)} min` : `${Math.round(h)} h`);
+
+// "02/12/2026" + "08:00"  (hora vacía "  :" → sin hora)
+function msFechaHora(fecha, hora) {
+  const f = /(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(fecha || ""));
+  if (!f) return null;
+  const h = /(\d{1,2}):(\d{2})/.exec(String(hora || ""));
+  return new Date(+f[3], +f[2] - 1, +f[1], h ? +h[1] : 0, h ? +h[2] : 0).getTime();
+}
+// "02/12/2026 11:45 a. m."  o  "06/12/2026"
+function msTexto(v) {
+  const m = /(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::\d{2})?\s*(?:([ap])\.?\s*m\.?)?)?/i.exec(String(v || ""));
+  if (!m) return null;
+  let h = m[4] != null ? +m[4] : 0;
+  if (m[6]) { h = h % 12; if (/p/i.test(m[6])) h += 12; }
+  return new Date(+m[3], +m[2] - 1, +m[1], h, m[5] != null ? +m[5] : 0).getTime();
+}
+function kmEntre(a, b) {
+  const R = 6371, r = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * r, dLng = (b.lng - a.lng) * r;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+const KM_CARRETERA = 1.3; // línea recta → carretera (aprox.)
+function etaDesde(baseMs, km) {
+  const h = km / VEL_KMH;
+  return baseMs + (h + Math.floor(h / DESCANSO_CADA_H)) * 36e5;
+}
+
+// ---------------------------------------------------- lectura del pegado (TSV)
+// Soporta celdas entre comillas (Excel) y celdas con saltos de línea SIN
+// comillas (como sale del Adrematasa oficial): si un renglón queda con menos
+// columnas que el encabezado, la línea siguiente es continuación de su última celda.
+function registrosTSV(texto) {
+  const t = String(texto || "").replace(/\r\n?/g, "\n");
+  const regs = []; let fila = [], celda = "", i = 0, enComillas = false;
+  while (i < t.length) {
+    const c = t[i];
+    if (enComillas) {
+      if (c === '"' && t[i + 1] === '"') { celda += '"'; i += 2; continue; }
+      if (c === '"') { enComillas = false; i++; continue; }
+      celda += c; i++; continue;
+    }
+    if (c === '"' && celda === "") { enComillas = true; i++; continue; }
+    if (c === "\t") { fila.push(celda); celda = ""; i++; continue; }
+    if (c === "\n") { fila.push(celda); regs.push(fila); fila = []; celda = ""; i++; continue; }
+    celda += c; i++;
+  }
+  if (celda !== "" || fila.length) { fila.push(celda); regs.push(fila); }
+  return regs;
+}
+function leerTabla(texto, requeridas) {
+  const regs = registrosTSV(texto);
+  const iEnc = regs.findIndex((r) => { const s = new Set(r.map(norm)); return requeridas.every((q) => s.has(q)); });
+  if (iEnc < 0) return null;
+  const enc = regs[iEnc].map(norm), N = enc.length;
+  const filas = []; let cur = null;
+  for (const r of regs.slice(iEnc + 1)) {
+    if (cur && cur.length < N && cur.length + r.length - 1 <= N) {
+      cur[cur.length - 1] += "\n" + r[0];
+      cur.push(...r.slice(1));
+      continue;
+    }
+    if (r.every((x) => !x.trim())) { cur = null; continue; }
+    cur = r.slice(); filas.push(cur);
+  }
+  const idx = {}; enc.forEach((h, k) => { if (h && !(h in idx)) idx[h] = k; });
+  const g = (f, ...nombres) => { for (const n of nombres) { const k = idx[n]; if (k != null && f[k] != null) return String(f[k]).trim(); } return ""; };
+  return { filas: filas.filter((f) => g(f, "remolque")), g };
+}
+
+// ------------------------------------------------------------------ modelos
+function modeloDespacho(texto) {
+  const t = leerTabla(texto, TABLAS.despacho.requeridas); if (!t) return null;
+  const { g } = t;
+  return t.filas.map((f) => {
+    const cliente = g(f, "cliente"), cliente2 = g(f, "cliente 2") || cliente;
+    const tempProg = num(g(f, "temperatura programada")), tempEnt = num(g(f, "temperatura de entrada"));
+    return {
+      remolque: g(f, "remolque"), linea: g(f, "linea"), status: g(f, "status"), talon: g(f, "# talon"),
+      destino: g(f, "destino"), cliente, cliente2, instrucciones: g(f, "instrucciones"),
+      citaMs: msFechaHora(g(f, "fecha cita"), g(f, "hora cita")),
+      maxSalidaMs: msTexto(g(f, "fecha max salida")),
+      tempReq: g(f, "temperatura requerida"), tempProg, tempEnt,
+      tempFuera: tempProg != null && tempEnt != null && Math.abs(tempEnt - tempProg) > TOL_TEMP_PATIO,
+      horasPatio: num(g(f, "horas en patio")), unidad: g(f, "unidad"),
+      reparto: /true/i.test(g(f, "repartos")) || /-/.test(g(f, "destino"))
+    };
+  });
+}
+function modeloTransito(texto) {
+  const t = leerTabla(texto, TABLAS.transito.requeridas); if (!t) return null;
+  const { g } = t;
+  return t.filas.map((f) => {
+    const mapa = /q=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/.exec(g(f, "mapa"));
+    const kmTxt = /(-?\d+(?:[.,]\d+)?)\s*km/i.exec(g(f, "eta"));
+    const destino = g(f, "destino");
+    return {
+      remolque: g(f, "remolque"), linea: g(f, "linea"), cliente: g(f, "cliente"), carro: g(f, "carro"),
+      destino, obs: g(f, "obs despacho"), citaMs: msFechaHora(g(f, "fecha cita"), g(f, "hora cita")),
+      salidaMs: msTexto(g(f, "salida patio")), posicion: g(f, "posicion_actual"),
+      actMs: msTexto(g(f, "actualizacion")),
+      km: kmTxt ? parseFloat(kmTxt[1].replace(",", ".")) : null,
+      pos: mapa ? { lat: +mapa[1], lng: +mapa[2] } : null,
+      reparto: /true/i.test(g(f, "repartos")) || /-/.test(destino),
+      custodia: /true/i.test(g(f, "custodia")), custodiaObs: g(f, "custodia_obs"),
+      urgente: /true/i.test(g(f, "urgente")), observaciones: g(f, "observaciones")
+    };
+  });
+}
+function modeloCliente(texto) {
+  const t = leerTabla(texto, TABLAS.cliente.requeridas); if (!t) return null;
+  const { g } = t;
+  return t.filas.map((f) => {
+    const citaMs = msFechaHora(g(f, "fecha_cita", "fecha cita"), g(f, "hora_cita", "hora cita"));
+    const arriboMs = msTexto(g(f, "arribo impo"));
+    const tempReal = num(g(f, "temp salida real")), tempProg = num(g(f, "temp programada"));
+    const horas = num(g(f, "horas cliente"));
+    return {
+      remolque: g(f, "remolque"), cliente: g(f, "cliente"), carro: g(f, "carro"), destino: g(f, "destino"),
+      obs: g(f, "obs despacho"), obsInterior: g(f, "obs interior"), citaMs, arriboMs,
+      descargaMs: msTexto(g(f, "descarga")), horas,
+      tarde: citaMs != null && arriboMs != null && arriboMs > citaMs,
+      estadia: horas != null && horas > HORAS_LIBRES_CLIENTE ? horas - HORAS_LIBRES_CLIENTE : 0,
+      tempReal, tempProg, tempFuera: tempReal != null && tempProg != null && Math.abs(tempReal - tempProg) > TOL_TEMP_CLIENTE
+    };
+  });
+}
+
+// Paradas de un reparto a partir del destino "MTY-CUL-GDL-TPJ-VHS".
+function paradasDe(destino) {
+  return String(destino || "").split("-").map((s) => s.trim()).filter(Boolean).map((s) => {
+    const n = norm(s).toUpperCase();
+    const c = CIUDADES.find((x) => x.a.includes(n));
+    return { etiqueta: s.toUpperCase(), lat: c ? c.lat : null, lng: c ? c.lng : null };
+  });
+}
+// Índice de la próxima parada: el tramo donde la desviación es menor.
+function paradaDeducida(paradas, pos) {
+  if (!pos) return null;
+  let mejor = null, mejorDesv = Infinity;
+  for (let k = 0; k < paradas.length; k++) {
+    const b = paradas[k]; if (b.lat == null) continue;
+    let a = ORIGEN;
+    for (let j = k - 1; j >= 0; j--) if (paradas[j].lat != null) { a = paradas[j]; break; }
+    const desv = kmEntre(a, pos) + kmEntre(pos, b) - kmEntre(a, b);
+    if (desv < mejorDesv) { mejorDesv = desv; mejor = k; }
+  }
+  return mejor;
+}
+
+// ETA y semáforo de una unidad en tránsito.
+function calcularEta(u, ahora, corregidas) {
+  if (u.reparto) {
+    const paradas = paradasDe(u.destino);
+    const clave = `${u.remolque}|${u.carro}`;
+    const manual = corregidas && corregidas[clave] != null ? +corregidas[clave] : null;
+    const idx = manual != null && manual < paradas.length ? manual : paradaDeducida(paradas, u.pos);
+    let km = null, eta = null, enParada = false;
+    const p = idx != null ? paradas[idx] : null;
+    // Si la próxima es la última parada y Adrematasa trae los km, se usan esos.
+    const ultima = idx != null && idx === paradas.length - 1 && u.km != null;
+    if (ultima) {
+      km = u.km; enParada = km < 15;
+      eta = enParada ? null : etaDesde(u.actMs || ahora, km);
+    } else if (p && p.lat != null && u.pos) {
+      km = kmEntre(u.pos, p) * KM_CARRETERA;
+      enParada = km < 15;
+      eta = enParada ? null : etaDesde(u.actMs || ahora, km);
+    }
+    return { reparto: true, paradas, idx, manual: manual != null, km, eta, enParada,
+      sem: !p ? ["n", "Reparto"] : enParada ? ["ok", `En ${p.etiqueta}`] : eta ? ["n", `${p.etiqueta} ~${fmtFH(eta)}`] : ["n", "Reparto"] };
+  }
+  if (u.km == null) return { km: null, eta: null, sem: ["n", "Sin km"] };
+  if (u.km < 3) return { km: u.km, eta: null, llegando: true, sem: u.citaMs && ahora > u.citaMs ? ["w", "Llegando (cita pasó)"] : ["ok", "Llegando"] };
+  const eta = etaDesde(u.actMs || ahora, u.km);
+  if (!u.citaMs) return { km: u.km, eta, sem: ["n", "Sin cita"] };
+  const dif = (eta - u.citaMs) / 36e5;
+  const sem = dif > 0 ? ["r", `Tarde ~${horasTxt(dif)}`] : dif > -1 ? ["w", "Justo"] : ["ok", "A tiempo"];
+  return { km: u.km, eta, sem };
+}
+
+// -------------------------------------------------------------------- estilos
+function inyectarEstilos() {
+  if (document.getElementById("ac-estilos")) return;
+  const s = document.createElement("style"); s.id = "ac-estilos";
+  s.textContent = `
+.ac{--c:#2c1e0f;--cr:#f5f3f0;--b:#e4ddd4;--g:#7b6f64;--ok:#2e7d4f;--wa:#b26a00;--bad:#b3261e;--oro:#b08d57;color:var(--c);max-width:1280px;margin:0 auto;padding:4px 2px 80px}
+.ac [hidden]{display:none!important}
+.ac h2{font-size:1.15rem;margin:0 0 10px}.ac h3{font-size:.95rem;margin:0 0 8px}
+.ac-tabs{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px}.ac-tab{border:1px solid var(--b);background:#fff;border-radius:18px;padding:7px 14px;font-weight:600;font-size:.85rem;color:var(--g);cursor:pointer;white-space:nowrap}.ac-tab.on{background:var(--c);color:#fff;border-color:var(--c)}
+.ac-paste{border:2px dashed #cbbfb2;border-radius:10px;padding:10px 12px;background:#fff;margin-bottom:12px;font-size:.8rem;color:var(--g)}
+.ac-paste textarea{width:100%;height:42px;border:1px solid var(--b);border-radius:8px;padding:8px;font:inherit;resize:none;margin-top:6px;box-sizing:border-box}
+.ac-msg{font-size:.82rem;margin-top:6px}.ac-msg.err{color:var(--bad)}.ac-msg.ok{color:var(--ok)}
+.ac-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:12px}
+.ac-k{background:#fff;border:1px solid var(--b);border-radius:10px;padding:9px 12px;cursor:default}.ac-k b{display:block;font-size:1.35rem}.ac-k span{color:var(--g);font-size:.75rem}.ac-k.r b{color:var(--bad)}.ac-k.w b{color:var(--wa)}.ac-k.clic{cursor:pointer}.ac-k.sel{outline:2px solid var(--c)}
+.ac-grid{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:12px}@media(max-width:900px){.ac-grid{grid-template-columns:1fr}}
+.ac-card{background:#fff;border:1px solid var(--b);border-radius:10px;padding:12px 14px;margin-bottom:12px;min-width:0}
+.ac-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.ac-scroll table{min-width:640px}
+.ac table{width:100%;border-collapse:collapse;font-size:.8rem}.ac th{text-align:left;color:var(--g);font-weight:600;font-size:.72rem;border-bottom:1px solid var(--b);padding:5px 6px;white-space:nowrap}.ac td{padding:6px;border-bottom:1px solid #f0ebe5;vertical-align:top}
+.ac td.n,.ac th.n{text-align:right;white-space:nowrap}.ac tr.clic{cursor:pointer}.ac tr.clic:hover td{background:#faf7f3}.ac tr.sel td{background:#f3ece3}
+.ac-pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:.72rem;font-weight:600;white-space:nowrap}.ac-pill.ok{background:#e3f2e8;color:var(--ok)}.ac-pill.w{background:#fdf0dc;color:var(--wa)}.ac-pill.r{background:#fbe3e1;color:var(--bad)}.ac-pill.n{background:#eee9e3;color:var(--g)}
+.ac-cal{display:grid;grid-template-columns:repeat(auto-fit,minmax(62px,1fr));gap:5px}.ac-d{border:1px solid var(--b);border-radius:8px;padding:5px 2px;text-align:center;cursor:pointer;background:#fff}.ac-d b{display:block;font-size:1.1rem}.ac-d small{color:var(--g);font-size:.7rem}.ac-d.r{background:#fbe3e1}.ac-d.n{background:#eee9e3}.ac-d.sel{outline:2px solid var(--c)}
+.ac-sub{color:var(--g);font-size:.75rem}.ac-ins{white-space:pre-line;color:#5c5047;font-size:.74rem;max-width:320px}
+.ac-chip{display:inline-block;border:1px solid var(--b);border-radius:12px;padding:1px 8px;margin:3px 3px 0 0;font-size:.72rem;background:#fff;cursor:pointer}.ac-chip.on{background:var(--c);color:#fff;border-color:var(--c)}.ac-chip.hecho{text-decoration:line-through;color:var(--g)}
+.ac-btn{border:1px solid var(--b);background:#fff;border-radius:8px;padding:6px 11px;font-weight:600;font-size:.8rem;cursor:pointer;color:var(--c)}.ac-btn.wa{background:#1f8f4e;color:#fff;border-color:#1f8f4e}
+.ac-bub{background:#dcf8c6;border-radius:8px;padding:10px 12px;font-family:Arial,sans-serif;font-size:.8rem;line-height:1.45;white-space:pre-wrap;word-break:break-word;max-height:420px;overflow:auto}
+.ac-filtro{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}.ac-filtro input{border:1px solid var(--b);border-radius:8px;padding:6px 10px;font:inherit;min-width:180px}
+.ac-vacio{color:var(--g);padding:16px;text-align:center}
+`;
+  document.head.appendChild(s);
+}
+
+// ------------------------------------------------------------- pantalla
+export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
+  inyectarEstilos();
+  const yo = datosUsuario || {};
+  const est = {
+    tab: "resumen", textos: {}, meta: {}, mapaClientes: {}, paradas: {},
+    despacho: [], transito: [], cliente: [],
+    filtroDesp: null, clienteDesp: null, clienteTr: "", clienteRes: null
+  };
+  contenedor.innerHTML = `<div class="ac"><h2>Atención al Cliente</h2>
+    <div class="ac-tabs">
+      <button class="ac-tab" data-t="resumen">Resumen por cliente</button>
+      <button class="ac-tab" data-t="despacho">Despacho</button>
+      <button class="ac-tab" data-t="transito">En tránsito</button>
+      <button class="ac-tab" data-t="cliente">En cliente</button>
+    </div><div class="ac-cuerpo"><div class="ac-vacio">Cargando…</div></div></div>`;
+  const raiz = contenedor.querySelector(".ac"), cuerpo = raiz.querySelector(".ac-cuerpo");
+  raiz.querySelectorAll(".ac-tab").forEach((b) => b.addEventListener("click", () => { est.tab = b.dataset.t; pintar(); }));
+
+  const cliente2De = (c) => est.mapaClientes[norm(c)] || c || "Sin cliente";
+
+  async function cargar() {
+    try {
+      const ids = ["despacho", "transito", "cliente", "clientes", "paradas"];
+      const snaps = await Promise.all(ids.map((id) => getDoc(doc(db, COL, id))));
+      snaps.forEach((s, k) => {
+        const d = s.exists() ? s.data() : null; if (!d) return;
+        if (ids[k] === "clientes") est.mapaClientes = d.mapa || {};
+        else if (ids[k] === "paradas") est.paradas = d.mapa || {};
+        else { est.textos[ids[k]] = d.texto || ""; est.meta[ids[k]] = d; }
+      });
+      recalcular();
+    } catch (e) {
+      console.error("atencionCliente: no se pudo leer", e);
+      cuerpo.innerHTML = `<div class="ac-vacio">No se pudo leer la información (${esc(e.message)}). ¿Tienes acceso a Atención al Cliente?</div>`;
+      return;
+    }
+    pintar();
+  }
+  function recalcular() {
+    est.despacho = (est.textos.despacho && modeloDespacho(est.textos.despacho)) || [];
+    est.transito = (est.textos.transito && modeloTransito(est.textos.transito)) || [];
+    est.cliente = (est.textos.cliente && modeloCliente(est.textos.cliente)) || [];
+    const ahora = Date.now();
+    est.transito.forEach((u) => { u.cliente2 = cliente2De(u.cliente); u.e = calcularEta(u, ahora, est.paradas); });
+    est.cliente.forEach((u) => { u.cliente2 = cliente2De(u.cliente); });
+  }
+
+  // Guardar un pegado
+  async function guardarPegado(tipo, texto) {
+    const modelo = tipo === "despacho" ? modeloDespacho(texto) : tipo === "transito" ? modeloTransito(texto) : modeloCliente(texto);
+    if (!modelo) return { ok: false, msg: `Esto no parece la tabla de ${TABLAS[tipo].titulo}: copia desde Adrematasa incluyendo la fila de encabezados.` };
+    if (!modelo.length) return { ok: false, msg: "Se reconoció el encabezado pero no hay renglones." };
+    const por = { uid, nombre: yo.nombre || "" };
+    const datos = { texto, filas: modelo.length, importadoMs: Date.now(), importadoEn: serverTimestamp(), importadoPor: por };
+    try {
+      await setDoc(doc(db, COL, tipo), datos);
+      if (tipo === "despacho") {
+        const mapa = { ...est.mapaClientes };
+        modelo.forEach((r) => { if (r.cliente && r.cliente2) mapa[norm(r.cliente)] = r.cliente2; });
+        await setDoc(doc(db, COL, "clientes"), { mapa, importadoMs: Date.now(), importadoPor: por });
+        est.mapaClientes = mapa;
+      }
+    } catch (e) {
+      console.error("atencionCliente: no se pudo guardar", e);
+      return { ok: false, msg: "No se pudo guardar: " + e.message };
+    }
+    est.textos[tipo] = texto; est.meta[tipo] = { ...datos, importadoEn: null };
+    recalcular();
+    return { ok: true, msg: `Listo: ${modelo.length} renglones.` };
+  }
+  async function guardarParada(u, idx) {
+    const clave = `${u.remolque}|${u.carro}`;
+    const mapa = { ...est.paradas, [clave]: idx };
+    try {
+      await setDoc(doc(db, COL, "paradas"), { mapa, importadoMs: Date.now(), importadoPor: { uid, nombre: yo.nombre || "" } });
+      est.paradas = mapa; recalcular(); pintar();
+    } catch (e) { alertaSuave("No se pudo guardar la parada: " + e.message); }
+  }
+  function alertaSuave(t) { const m = cuerpo.querySelector(".ac-msg"); if (m) { m.className = "ac-msg err"; m.textContent = t; } else console.warn(t); }
+
+  function cajaPegado(tipo) {
+    const m = est.meta[tipo];
+    const info = m ? `Último pegado: ${fmtFH(m.importadoMs)}${m.importadoPor && m.importadoPor.nombre ? " por " + esc(m.importadoPor.nombre) : ""} · ${m.filas} renglones` : "Aún no se ha pegado esta tabla.";
+    return `<div class="ac-paste">⤓ Copia la tabla de <b>${TABLAS[tipo].titulo}</b> en Adrematasa (con encabezados) y pégala aquí. ${info}
+      <textarea data-pegar="${tipo}" placeholder="Clic aquí y Ctrl+V"></textarea><div class="ac-msg"></div></div>`;
+  }
+  function conectarPegado() {
+    const ta = cuerpo.querySelector("textarea[data-pegar]"); if (!ta) return;
+    ta.addEventListener("paste", (ev) => {
+      ev.preventDefault();
+      const texto = (ev.clipboardData || window.clipboardData).getData("text/plain");
+      const msg = cuerpo.querySelector(".ac-msg");
+      msg.className = "ac-msg"; msg.textContent = "Guardando…";
+      guardarPegado(ta.dataset.pegar, texto).then((r) => {
+        if (r.ok) { pintar(); const m2 = cuerpo.querySelector(".ac-msg"); if (m2) { m2.className = "ac-msg ok"; m2.textContent = r.msg; } }
+        else { msg.className = "ac-msg err"; msg.textContent = r.msg; }
+      });
+    });
+  }
+
+  function pintar() {
+    raiz.querySelectorAll(".ac-tab").forEach((b) => b.classList.toggle("on", b.dataset.t === est.tab));
+    const f = { resumen: vistaResumen, despacho: vistaDespacho, transito: vistaTransito, cliente: vistaCliente }[est.tab];
+    cuerpo.innerHTML = f();
+    conectarPegado();
+    conectar();
+  }
+
+  // ------------------------------------------------------------ DESPACHO
+  function vistaDespacho() {
+    const filas = est.despacho, ahora = Date.now(), hoy = inicioDia(ahora);
+    if (!filas.length) return cajaPegado("despacho");
+    const k = {
+      sinCita: filas.filter((r) => r.citaMs == null),
+      vencidas: filas.filter((r) => r.citaMs != null && r.citaMs < ahora),
+      salida: filas.filter((r) => r.maxSalidaMs != null && r.maxSalidaMs < ahora),
+      temp: filas.filter((r) => r.tempFuera),
+      patio: filas.filter((r) => r.horasPatio != null && r.horasPatio >= HORAS_PATIO_ALERTA)
+    };
+    const porStatus = {}; filas.forEach((r) => { porStatus[r.status || "—"] = (porStatus[r.status || "—"] || 0) + 1; });
+    // Calendario: vencidas, próximos 7 días, posterior, sin cita
+    const dias = []; for (let i = 0; i < 7; i++) dias.push(hoy + i * 864e5);
+    const enDia = (d) => filas.filter((r) => r.citaMs != null && r.citaMs >= ahora && inicioDia(r.citaMs) === d);
+    const posterior = filas.filter((r) => r.citaMs != null && inicioDia(r.citaMs) > dias[6]);
+    const cal = [
+      { id: "vencidas", t: "Vencidas", n: k.vencidas.length, cls: "r" },
+      ...dias.map((d, i) => ({ id: "d" + d, t: i === 0 ? "Hoy" : i === 1 ? "Mañana" : DIAS[new Date(d).getDay()] + " " + new Date(d).getDate(), n: enDia(d).length })),
+      { id: "posterior", t: "Después", n: posterior.length },
+      { id: "sinCita", t: "Sin cita", n: k.sinCita.length, cls: "n" }
+    ];
+    // Por cliente
+    const grupos = new Map();
+    filas.forEach((r) => { const c = r.cliente2 || "Sin cliente"; if (!grupos.has(c)) grupos.set(c, []); grupos.get(c).push(r); });
+    const lista = [...grupos.entries()].map(([c, xs]) => ({
+      c, n: xs.length, sin: xs.filter((r) => r.citaMs == null).length,
+      venc: xs.filter((r) => r.citaMs != null && r.citaMs < ahora).length,
+      hoy: xs.filter((r) => r.citaMs != null && r.citaMs >= ahora && inicioDia(r.citaMs) === hoy).length,
+      man: xs.filter((r) => r.citaMs != null && inicioDia(r.citaMs) === hoy + 864e5).length,
+      desp: xs.filter((r) => r.citaMs != null && inicioDia(r.citaMs) > hoy + 864e5).length,
+      sal: xs.filter((r) => r.maxSalidaMs != null && r.maxSalidaMs < ahora).length
+    })).sort((a, b) => b.n - a.n);
+    // Filtro activo (KPI, día o cliente)
+    let sel = null, titulo = "";
+    const fd = est.filtroDesp;
+    if (fd) {
+      if (fd === "vencidas") { sel = k.vencidas; titulo = "Cita ya pasó y no ha salido"; }
+      else if (fd === "sinCita") { sel = k.sinCita; titulo = "Sin cita"; }
+      else if (fd === "salida") { sel = k.salida; titulo = "Pasó su fecha máx. de salida"; }
+      else if (fd === "temp") { sel = k.temp; titulo = `Temperatura de entrada fuera de ±${TOL_TEMP_PATIO}°F`; }
+      else if (fd === "patio") { sel = k.patio; titulo = `${HORAS_PATIO_ALERTA} h o más en patio`; }
+      else if (fd === "posterior") { sel = posterior; titulo = "Citas después de 7 días"; }
+      else if (fd.startsWith("d")) { const d = +fd.slice(1); sel = enDia(d); titulo = "Citas del " + fmtFH(d, true).replace(/ 00:00$/, ""); }
+      else if (fd.startsWith("c:")) { const c = fd.slice(2); sel = grupos.get(c) || []; titulo = c; }
+    }
+    const kpi = (id, n, t, cls = "") => `<div class="ac-k clic ${cls} ${fd === id ? "sel" : ""}" data-fd="${id}"><b>${n}</b><span>${t}</span></div>`;
+    return `${cajaPegado("despacho")}
+      <div class="ac-sub" style="margin-bottom:8px">${Object.entries(porStatus).map(([s, n]) => `${esc(s)}: <b>${n}</b>`).join(" · ")}</div>
+      <div class="ac-kpis">
+        <div class="ac-k"><b>${filas.length}</b><span>En despacho</span></div>
+        ${kpi("sinCita", k.sinCita.length, "Sin cita", "w")}
+        ${kpi("vencidas", k.vencidas.length, "Cita ya pasó y no ha salido", "r")}
+        ${kpi("salida", k.salida.length, "Pasó su fecha máx. de salida", "r")}
+        ${kpi("temp", k.temp.length, `Temp. de entrada fuera ±${TOL_TEMP_PATIO}°F`, "w")}
+        ${kpi("patio", k.patio.length, `${HORAS_PATIO_ALERTA} h o más en patio`)}
+      </div>
+      <div class="ac-card"><h3>Citas por fecha</h3><div class="ac-cal">${cal.map((x) => `<div class="ac-d ${x.cls || ""} ${fd === x.id ? "sel" : ""}" data-fd="${x.id}"><small>${x.t}</small><b>${x.n}</b></div>`).join("")}</div></div>
+      ${sel ? tablaDespacho(sel, titulo) : ""}
+      <div class="ac-card"><h3>Por cliente (Cliente 2)</h3><div class="ac-scroll"><table>
+        <tr><th>Cliente</th><th class="n">Total</th><th class="n">Sin cita</th><th class="n">Vencidas</th><th class="n">Hoy</th><th class="n">Mañana</th><th class="n">Después</th><th class="n">Máx. salida vencida</th></tr>
+        ${lista.map((x) => `<tr class="clic ${fd === "c:" + x.c ? "sel" : ""}" data-fd="c:${esc(x.c)}"><td><b>${esc(x.c)}</b></td><td class="n">${x.n}</td><td class="n">${x.sin || ""}</td><td class="n">${x.venc ? `<span class="ac-pill r">${x.venc}</span>` : ""}</td><td class="n">${x.hoy || ""}</td><td class="n">${x.man || ""}</td><td class="n">${x.desp || ""}</td><td class="n">${x.sal ? `<span class="ac-pill w">${x.sal}</span>` : ""}</td></tr>`).join("")}
+      </table></div><div class="ac-sub" style="margin-top:6px">Clic en un cliente, un día o un indicador para ver sus cajas.</div></div>`;
+  }
+  function tablaDespacho(xs, titulo) {
+    const ahora = Date.now();
+    const orden = xs.slice().sort((a, b) => (a.citaMs ?? 9e15) - (b.citaMs ?? 9e15));
+    return `<div class="ac-card"><h3>${esc(titulo)} · ${xs.length}</h3><div class="ac-scroll"><table>
+      <tr><th>Caja</th><th>Cliente</th><th>Destino</th><th>Cita</th><th>Máx. salida</th><th>Status</th><th class="n">Temp prog / entrada</th><th class="n">Horas patio</th><th>Instrucciones</th></tr>
+      ${orden.map((r) => `<tr>
+        <td><b>${esc(r.remolque)}</b><div class="ac-sub">${esc(r.linea)}</div></td>
+        <td>${esc(r.cliente2)}${r.cliente && r.cliente !== r.cliente2 ? `<div class="ac-sub">${esc(r.cliente)}</div>` : ""}</td>
+        <td>${esc(r.destino || "—")}</td>
+        <td>${r.citaMs == null ? '<span class="ac-pill n">Sin cita</span>' : r.citaMs < ahora ? `<span class="ac-pill r">${fmtFH(r.citaMs)}</span>` : fmtFH(r.citaMs, true)}</td>
+        <td>${r.maxSalidaMs == null ? "—" : r.maxSalidaMs < ahora ? `<span class="ac-pill w">${fmtFH(r.maxSalidaMs)}</span>` : fmtFH(r.maxSalidaMs)}</td>
+        <td class="ac-sub">${esc(r.status)}</td>
+        <td class="n">${r.tempProg ?? esc(r.tempReq || "—")} / ${r.tempFuera ? `<span class="ac-pill r">${r.tempEnt}</span>` : (r.tempEnt ?? "—")}</td>
+        <td class="n">${r.horasPatio ?? "—"}</td>
+        <td><div class="ac-ins">${esc(r.instrucciones)}</div></td></tr>`).join("")}
+    </table></div></div>`;
+  }
+
+  // ------------------------------------------------------------ TRÁNSITO
+  function vistaTransito() {
+    const xs = est.transito;
+    if (!xs.length) return cajaPegado("transito");
+    const base = (est.meta.transito && est.meta.transito.importadoMs) || Date.now();
+    const tarde = xs.filter((u) => u.e.sem[0] === "r").length;
+    const reparto = xs.filter((u) => u.reparto).length;
+    const vieja = xs.filter((u) => u.actMs && base - u.actMs > POS_VIEJA_MIN * 6e4).length;
+    const custodia = xs.filter((u) => u.custodia).length;
+    const clientes = [...new Set(xs.map((u) => u.cliente2))].sort();
+    const ver = est.clienteTr ? xs.filter((u) => u.cliente2 === est.clienteTr) : xs;
+    const grupos = new Map(); ver.forEach((u) => { if (!grupos.has(u.cliente2)) grupos.set(u.cliente2, []); grupos.get(u.cliente2).push(u); });
+    return `${cajaPegado("transito")}
+      <div class="ac-kpis">
+        <div class="ac-k"><b>${xs.length}</b><span>En tránsito</span></div>
+        <div class="ac-k"><b>${reparto}</b><span>Con reparto</span></div>
+        <div class="ac-k r"><b>${tarde}</b><span>ETA después de la cita</span></div>
+        <div class="ac-k w"><b>${vieja}</b><span>Posición &gt; ${POS_VIEJA_MIN} min sin actualizar</span></div>
+        <div class="ac-k"><b>${custodia}</b><span>Con custodia</span></div>
+      </div>
+      <div class="ac-filtro"><select class="ac-btn" data-cli-tr><option value="">Todos los clientes</option>${clientes.map((c) => `<option ${c === est.clienteTr ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+        <span class="ac-sub">ETA = km ÷ ${VEL_KMH} km/h + 1 h de descanso cada ${DESCANSO_CADA_H} h, desde la hora de la posición. En reparto: distancia aproximada a la próxima parada.</span></div>
+      ${[...grupos.entries()].sort((a, b) => b[1].length - a[1].length).map(([c, us]) => tarjetaTransito(c, us)).join("")}`;
+  }
+  function tarjetaTransito(c, us) {
+    const orden = us.slice().sort((a, b) => (a.citaMs ?? 9e15) - (b.citaMs ?? 9e15));
+    return `<div class="ac-card"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center"><h3 style="margin:0">${esc(c)} · ${us.length}</h3>
+      <span><button class="ac-btn wa" data-wa="${esc(c)}">Copiar para WhatsApp</button> <button class="ac-btn" data-wa-abrir="${esc(c)}">Abrir WhatsApp</button></span></div>
+      <div class="ac-scroll"><table>
+      <tr><th>Caja / Carro</th><th>Destino</th><th>Posición</th><th class="n">Faltan</th><th>ETA</th><th>Cita</th><th></th></tr>
+      ${orden.map((u) => {
+        const e = u.e;
+        const chips = e.reparto ? `<div>${e.paradas.map((p, i) => `<span class="ac-chip ${i === e.idx ? "on" : e.idx != null && i < e.idx ? "hecho" : ""}" data-parada="${i}" data-caja="${esc(u.remolque)}|${esc(u.carro)}" title="Marcar como próxima parada">${esc(p.etiqueta)}</span>`).join("")}${e.manual ? ' <span class="ac-sub">(corregida)</span>' : ""}</div>` : "";
+        return `<tr><td><b>${esc(u.remolque)}</b> / ${esc(u.carro)}${u.custodia ? '<div><span class="ac-pill n">Custodia</span></div>' : ""}</td>
+          <td>${esc(u.destino)}${u.cliente !== u.cliente2 ? `<div class="ac-sub">${esc(u.cliente)}</div>` : ""}${chips}</td>
+          <td>${esc(u.posicion || "—")}<div class="ac-sub">${u.actMs ? fmtFH(u.actMs) : ""}</div></td>
+          <td class="n">${e.km != null ? Math.round(e.km).toLocaleString("es-MX") + " km" + (e.reparto ? "*" : "") : "—"}</td>
+          <td>${e.eta ? fmtFH(e.eta, true) : e.llegando || e.enParada ? "Llegando" : "—"}</td>
+          <td>${u.citaMs ? fmtFH(u.citaMs, true) : "—"}</td>
+          <td><span class="ac-pill ${e.sem[0]}">${esc(e.sem[1])}</span></td></tr>`;
+      }).join("")}
+      </table></div>${us.some((u) => u.reparto) ? '<div class="ac-sub">* Reparto: km aproximados (línea recta × 1.3). Clic en una parada para marcarla como la próxima.</div>' : ""}</div>`;
+  }
+
+  // ------------------------------------------------------------ EN CLIENTE
+  function vistaCliente() {
+    const xs = est.cliente;
+    if (!xs.length) return cajaPegado("cliente");
+    const r24 = xs.filter((u) => (u.horas ?? 0) < 24).length, r72 = xs.filter((u) => (u.horas ?? 0) >= 24 && u.horas <= 72).length, m72 = xs.filter((u) => (u.horas ?? 0) > 72).length;
+    const est48 = xs.filter((u) => u.estadia > 0);
+    const grupos = new Map(); xs.forEach((u) => { if (!grupos.has(u.cliente2)) grupos.set(u.cliente2, []); grupos.get(u.cliente2).push(u); });
+    const orden = xs.slice().sort((a, b) => (b.horas ?? 0) - (a.horas ?? 0));
+    return `${cajaPegado("cliente")}
+      <div class="ac-kpis">
+        <div class="ac-k"><b>${xs.length}</b><span>Esperando descarga</span></div>
+        <div class="ac-k"><b>${r24}</b><span>Menos de 24 h</span></div>
+        <div class="ac-k w"><b>${r72}</b><span>24 a 72 h</span></div>
+        <div class="ac-k r"><b>${m72}</b><span>Más de 72 h</span></div>
+        <div class="ac-k r"><b>${est48.length}</b><span>Con estadía (&gt; ${HORAS_LIBRES_CLIENTE} h libres) · ${Math.round(est48.reduce((s, u) => s + u.estadia, 0))} h</span></div>
+        <div class="ac-k w"><b>${xs.filter((u) => u.tarde).length}</b><span>Llegaron después de la cita</span></div>
+        <div class="ac-k"><b>${xs.filter((u) => u.tempFuera).length}</b><span>Temp. real fuera ±${TOL_TEMP_CLIENTE}°F</span></div>
+      </div>
+      <div class="ac-grid"><div class="ac-card"><h3>Unidades en cliente</h3><div class="ac-scroll"><table>
+        <tr><th>Caja</th><th>Cliente / Destino</th><th>Cita</th><th>Arribo</th><th class="n">Horas</th><th class="n">Estadía</th><th class="n">Temp real / prog</th><th>Nota</th></tr>
+        ${orden.map((u) => `<tr><td><b>${esc(u.remolque)}</b><div class="ac-sub">${esc(u.carro)}</div></td>
+          <td>${esc(u.cliente2)} · ${esc(u.destino)}<div class="ac-ins">${esc((u.obs || "").split("\n")[0])}</div></td>
+          <td>${fmtFH(u.citaMs)}</td><td>${u.tarde ? `<span class="ac-pill w">${fmtFH(u.arriboMs)}</span>` : fmtFH(u.arriboMs)}</td>
+          <td class="n">${u.horas == null ? "—" : `<span class="ac-pill ${u.horas > 72 ? "r" : u.horas >= 24 ? "w" : "ok"}">${u.horas} h</span>`}</td>
+          <td class="n">${u.estadia ? `<b>${Math.round(u.estadia)} h</b>` : ""}</td>
+          <td class="n">${u.tempFuera ? `<span class="ac-pill r">${u.tempReal}</span>` : (u.tempReal ?? "—")} / ${u.tempProg ?? "—"}</td>
+          <td class="ac-sub">${esc(u.obsInterior)}</td></tr>`).join("")}
+      </table></div></div>
+      <div class="ac-card"><h3>Por cliente</h3><div class="ac-scroll"><table><tr><th>Cliente</th><th class="n">Unidades</th><th class="n">Prom. horas</th><th class="n">&gt; 72 h</th><th class="n">Horas de estadía</th></tr>
+        ${[...grupos.entries()].sort((a, b) => b[1].length - a[1].length).map(([c, us]) => {
+          const hs = us.map((u) => u.horas).filter((h) => h != null);
+          return `<tr><td>${esc(c)}</td><td class="n">${us.length}</td><td class="n">${hs.length ? Math.round(hs.reduce((s, h) => s + h, 0) / hs.length) : "—"}</td><td class="n">${us.filter((u) => (u.horas ?? 0) > 72).length || ""}</td><td class="n">${Math.round(us.reduce((s, u) => s + u.estadia, 0)) || ""}</td></tr>`;
+        }).join("")}</table></div></div></div>`;
+  }
+
+  // ------------------------------------------------------------ RESUMEN
+  function vistaResumen() {
+    const ahora = Date.now();
+    const c = new Map();
+    const de = (k) => { if (!c.has(k)) c.set(k, { c: k, desp: 0, venc: 0, tr: 0, tarde: 0, cli: 0, est: 0 }); return c.get(k); };
+    est.despacho.forEach((r) => { const x = de(r.cliente2); x.desp++; if (r.citaMs != null && r.citaMs < ahora) x.venc++; });
+    est.transito.forEach((u) => { const x = de(u.cliente2); x.tr++; if (u.e.sem[0] === "r") x.tarde++; });
+    est.cliente.forEach((u) => { const x = de(u.cliente2); x.cli++; if (u.estadia > 0) x.est++; });
+    const lista = [...c.values()].sort((a, b) => (b.desp + b.tr + b.cli) - (a.desp + a.tr + a.cli));
+    const faltan = ["despacho", "transito", "cliente"].filter((t) => !est.meta[t]);
+    const sel = est.clienteRes || (lista[0] && lista[0].c);
+    const cortes = ["despacho", "transito", "cliente"].map((t) => `${TABLAS[t].titulo}: ${est.meta[t] ? fmtFH(est.meta[t].importadoMs) : "sin pegar"}`).join(" · ");
+    if (!lista.length) return `<div class="ac-card ac-vacio">Pega las tablas en Despacho, En tránsito y En cliente para ver el resumen.</div>`;
+    return `${faltan.length ? `<div class="ac-paste">Falta pegar: <b>${faltan.map((t) => TABLAS[t].titulo).join(", ")}</b>.</div>` : ""}
+      <div class="ac-sub" style="margin-bottom:8px">Cortes: ${cortes}</div>
+      <div class="ac-grid"><div class="ac-card"><h3>Por cliente</h3><div class="ac-scroll"><table>
+        <tr><th>Cliente</th><th class="n">Despacho</th><th class="n">Cita vencida</th><th class="n">Tránsito</th><th class="n">Tarde</th><th class="n">En cliente</th><th class="n">Con estadía</th></tr>
+        ${lista.map((x) => `<tr class="clic ${x.c === sel ? "sel" : ""}" data-cli-res="${esc(x.c)}"><td><b>${esc(x.c)}</b></td><td class="n">${x.desp || ""}</td><td class="n">${x.venc ? `<span class="ac-pill r">${x.venc}</span>` : ""}</td><td class="n">${x.tr || ""}</td><td class="n">${x.tarde ? `<span class="ac-pill r">${x.tarde}</span>` : ""}</td><td class="n">${x.cli || ""}</td><td class="n">${x.est ? `<span class="ac-pill w">${x.est}</span>` : ""}</td></tr>`).join("")}
+      </table></div></div>
+      <div class="ac-card"><h3>Mensaje para ${esc(sel)}</h3><div class="ac-bub">${esc(mensajeWhatsApp(sel))}</div>
+        <div style="margin-top:10px"><button class="ac-btn wa" data-wa="${esc(sel)}">Copiar para WhatsApp</button> <button class="ac-btn" data-wa-abrir="${esc(sel)}">Abrir WhatsApp</button></div>
+        <div class="ac-sub" style="margin-top:6px">Sin nombre de operador. "Abrir WhatsApp" deja elegir el chat o grupo.</div></div></div>`;
+  }
+
+  // Texto para WhatsApp (formato *negritas* / _cursiva_).
+  function mensajeWhatsApp(c) {
+    const ahora = new Date();
+    const tr = est.transito.filter((u) => u.cliente2 === c).sort((a, b) => (a.citaMs ?? 9e15) - (b.citaMs ?? 9e15));
+    const cl = est.cliente.filter((u) => u.cliente2 === c);
+    const dp = est.despacho.filter((r) => r.cliente2 === c);
+    const ls = [`*Alanis · Estatus ${c}*`, `_${dd(ahora.getDate())}/${dd(ahora.getMonth() + 1)}/${ahora.getFullYear()} ${dd(ahora.getHours())}:${dd(ahora.getMinutes())}_`];
+    if (tr.length) {
+      ls.push("", `*En tránsito (${tr.length})*`);
+      tr.forEach((u) => {
+        const e = u.e;
+        let linea2 = u.citaMs ? `Cita ${fmtFH(u.citaMs, true)}` : "Sin cita";
+        if (u.posicion) linea2 += ` · ${u.posicion.split(",").slice(-2).join(",").trim()}`;
+        if (e.reparto) {
+          const p = e.idx != null ? e.paradas[e.idx] : null;
+          if (p) linea2 += e.enParada ? ` · en ${p.etiqueta}` : e.eta ? ` · próxima parada ${p.etiqueta}, ETA aprox. ${fmtFH(e.eta, true)}` : ` · próxima parada ${p.etiqueta}`;
+        } else if (e.llegando) linea2 += " · llegando";
+        else if (e.eta) linea2 += ` · ETA ${fmtFH(e.eta, true)}${e.sem[0] === "ok" ? " ✅" : e.sem[0] === "r" ? " ⚠️" : ""}`;
+        ls.push(`🚛 *Caja ${u.remolque}* → ${u.destino}`, linea2);
+      });
+    }
+    if (cl.length) {
+      ls.push("", `*En cliente (${cl.length})*`);
+      cl.forEach((u) => ls.push(`📍 *Caja ${u.remolque}* → ${u.destino}`, `Llegó ${fmtFH(u.arriboMs, true)} · esperando descarga ${u.horas != null ? u.horas + " h" : ""}`.trim()));
+    }
+    if (dp.length) {
+      const prox = dp.filter((r) => r.citaMs != null && r.citaMs >= Date.now()).sort((a, b) => a.citaMs - b.citaMs)[0];
+      ls.push("", `*En patio Nuevo Laredo:* ${dp.length} caja${dp.length === 1 ? "" : "s"}${prox ? ` · próxima cita ${fmtFH(prox.citaMs, true)}` : ""}`);
+    }
+    if (!tr.length && !cl.length && !dp.length) ls.push("", "Sin unidades por ahora.");
+    return ls.join("\n");
+  }
+  async function copiar(texto) {
+    try { await navigator.clipboard.writeText(texto); return true; }
+    catch (e) {
+      const ta = document.createElement("textarea"); ta.value = texto; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand("copy"); } catch (x) { /* nada */ }
+      ta.remove(); return ok;
+    }
+  }
+
+  function conectar() {
+    cuerpo.querySelectorAll("[data-fd]").forEach((el) => el.addEventListener("click", () => {
+      est.filtroDesp = est.filtroDesp === el.dataset.fd ? null : el.dataset.fd; pintar();
+    }));
+    const sel = cuerpo.querySelector("[data-cli-tr]");
+    if (sel) sel.addEventListener("change", () => { est.clienteTr = sel.value; pintar(); });
+    cuerpo.querySelectorAll("[data-cli-res]").forEach((el) => el.addEventListener("click", () => { est.clienteRes = el.dataset.cliRes; pintar(); }));
+    cuerpo.querySelectorAll("[data-wa]").forEach((b) => b.addEventListener("click", async () => {
+      const ok = await copiar(mensajeWhatsApp(b.dataset.wa));
+      const t = b.textContent; b.textContent = ok ? "¡Copiado!" : "No se pudo copiar"; setTimeout(() => { b.textContent = t; }, 1600);
+    }));
+    cuerpo.querySelectorAll("[data-wa-abrir]").forEach((b) => b.addEventListener("click", () => {
+      const texto = mensajeWhatsApp(b.dataset.waAbrir);
+      if (navigator.share && /Android|iPhone|iPad/i.test(navigator.userAgent)) { navigator.share({ text: texto }).catch(() => {}); return; }
+      window.open("https://wa.me/?text=" + encodeURIComponent(texto), "_blank", "noopener");
+    }));
+    cuerpo.querySelectorAll("[data-parada]").forEach((el) => el.addEventListener("click", () => {
+      const [rem, carro] = el.dataset.caja.split("|");
+      const u = est.transito.find((x) => x.remolque === rem && x.carro === carro);
+      if (u) guardarParada(u, +el.dataset.parada);
+    }));
+  }
+
+  cargar();
+}
+
+// Para pruebas
+export const _pruebas = { leerTabla, modeloDespacho, modeloTransito, modeloCliente, calcularEta, paradasDe, paradaDeducida };

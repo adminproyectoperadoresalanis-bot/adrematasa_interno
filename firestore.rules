@@ -946,6 +946,19 @@ service cloud.firestore {
       allow delete: if esAdmin();
     }
 
+    // Atención al Cliente (2026-12-02): último pegado de Despacho, Tránsito y
+    // En cliente del Adrematasa oficial, catálogo cliente → cliente 2 y paradas
+    // de reparto corregidas. Lo leen y lo reemplazan quienes tienen acceso a
+    // Atención al Cliente (tabla de accesos por área); admin siempre.
+    match /atencion_cliente/{id} {
+      allow read: if usuarioActivoValido() && tieneAccesoUtilidad('atencionCliente');
+      allow write: if usuarioActivoValido() && tieneAccesoUtilidad('atencionCliente')
+        && id in ['despacho', 'transito', 'cliente', 'clientes', 'paradas']
+        && request.resource.data.keys().hasOnly(['texto', 'filas', 'importadoMs', 'importadoEn', 'importadoPor', 'mapa'])
+        && request.resource.data.importadoPor.uid == request.auth.uid
+        && (!('texto' in request.resource.data) || (request.resource.data.texto is string && request.resource.data.texto.size() < 900000));
+    }
+
     match /bitacora_acciones_operadores/{id} {
       allow read: if esAdmin();
       allow write: if false;

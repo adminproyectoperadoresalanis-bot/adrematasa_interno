@@ -39,6 +39,7 @@ import { iniciarRentabilidad } from "./rentabilidad.js";
 import { iniciarMantenimiento } from "./mantenimiento.js";
 import { iniciarComercial } from "./comercial.js";
 import { iniciarAnalisisOperaciones } from "./analisisOperaciones.js"; // 2026-11-06
+import { iniciarAtencionCliente } from "./atencionCliente.js"; // 2026-12-02
 import { iniciarAnalisisGrafica } from "./analisisGrafica.js"; // 2026-11-21
 import { iniciarPanelGeneral } from "./panelGeneral.js"; // 2026-10-31: Panel por área para todos los roles
 import { iniciarActualizaciones } from "./actualizaciones.js"; // 2026-10-31: Tráfico → Actualizaciones
@@ -434,6 +435,7 @@ onAuthStateChanged(auth, async (user) => {
       mantenimiento: (c) => iniciarMantenimiento(c, datosUsuario, user.uid),
       comercial: (c) => iniciarComercial(c, datosUsuario, user.uid, user.email),
       analisisOperaciones: (c) => iniciarAnalisisOperaciones(c, datosUsuario, user.uid),
+      atencionCliente: (c) => iniciarAtencionCliente(c, datosUsuario, user.uid),
       analisisGrafica: (c) => iniciarAnalisisGrafica(c),
       panel: (c) => iniciarPanelGeneral(c, { rol: "admin", uid: user.uid, datosUsuario, correo: user.email, permitidas: null }),
       solicitudes: (c) => renderEquipoYPropia(c,
@@ -474,6 +476,7 @@ onAuthStateChanged(auth, async (user) => {
       mantenimiento: (c) => iniciarMantenimiento(c, datosUsuario, user.uid),
       comercial: (c) => iniciarComercial(c, datosUsuario, user.uid, user.email),
       analisisOperaciones: (c) => iniciarAnalisisOperaciones(c, datosUsuario, user.uid),
+      atencionCliente: (c) => iniciarAtencionCliente(c, datosUsuario, user.uid),
       analisisGrafica: (c) => iniciarAnalisisGrafica(c),
       horasExtra: (c) => iniciarVistaEmpleado(c, datosUsuario, user.uid),
       vacaciones: (c) => iniciarVistaVacacionesEmpleado(c, datosUsuario, user.uid),
@@ -502,6 +505,7 @@ onAuthStateChanged(auth, async (user) => {
       mantenimiento: (c) => iniciarMantenimiento(c, datosUsuario, user.uid),
       comercial: (c) => iniciarComercial(c, datosUsuario, user.uid, user.email),
       analisisOperaciones: (c) => iniciarAnalisisOperaciones(c, datosUsuario, user.uid),
+      atencionCliente: (c) => iniciarAtencionCliente(c, datosUsuario, user.uid),
       analisisGrafica: (c) => iniciarAnalisisGrafica(c),
       panel: (c) => iniciarPanelGeneral(c, { rol: "supervisor", uid: user.uid, datosUsuario, correo: user.email, permitidas: permitidasSupervisor }),
       solicitudes: (c) => renderEquipoYPropia(c,
