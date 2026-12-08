@@ -22,7 +22,11 @@
 //      reagendó, solo informativo) y Observaciones; se guardan por remolque +
 //      entrada en atencion_cliente/demorasCaptura y sobreviven a nuevos
 //      pegados. Parámetros en atencion_cliente/demorasParametros. Excel
-//      (SheetJS 0.18.5 de cdnjs, solo al descargar): revisadas sin factura.
+//      (ExcelJS 4.4.0 de cdnjs, solo al descargar): revisadas sin factura,
+//      con formato (título, logo, encabezado café, renglones alternados,
+//      pesos, fechas reales, total con fórmulas, filtros) (2026-12-08).
+//      Tabla ordenable por columna; en escritorio usa todo el ancho y tiene
+//      "Pantalla completa" (Esc para salir); en celular se desliza de lado.
 // Se agrupa por "Cliente 2" (quien paga). Tránsito y En cliente no traen esa
 // columna: se toma del despacho (catálogo cliente → cliente 2 que se va
 // acumulando en atencion_cliente/clientes); si no aparece, se usa "Cliente".
@@ -31,6 +35,7 @@
 // Quién la ve: tabla de accesos por área (Configuración › Acceso a Utilidades).
 import { db } from "./firebase-config.js";
 import { doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
+import { LOGO_ALANIS } from "./comercialLogo.js";
 
 const COL = "atencion_cliente";
 const HORAS_LIBRES_CLIENTE = 48;   // estadía cobrable después de esto
@@ -322,7 +327,16 @@ function inyectarEstilos() {
 .ac-sel{border:1px solid var(--b);border-radius:6px;padding:3px 4px;font:inherit;font-size:.74rem;background:#e3f2e8;color:var(--ok);font-weight:600}.ac-sel.re{background:#fdf0dc;color:var(--wa)}
 .ac-sw{position:relative;display:inline-block;width:32px;height:18px;border:0;border-radius:9px;background:#d6cdc2;cursor:pointer;padding:0;vertical-align:middle}.ac-sw i{position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s}.ac-sw.on{background:var(--ok)}.ac-sw.on i{left:16px}
 .ac tr.xl td{background:#f2f8f3}.ac td .des{display:block;color:var(--g);font-size:.7rem}
-.ac-btn.xls{background:#1d6f42;color:#fff;border-color:#1d6f42}.ac-btn[disabled]{opacity:.5;cursor:default}
+.ac-btn.xls{background:#1d6f42;color:#fff;border-color:#1d6f42}
+.ac th.ord{cursor:pointer;user-select:none}.ac th.ord:hover{color:var(--c)}.ac th.ord.on{color:var(--c)}.ac th.ord .fl{display:inline-block;width:10px;margin-left:2px;font-size:.62rem;color:var(--oro)}
+.ac-full-btn{display:none}
+@media(min-width:900px){.ac.ancho{max-width:none;padding-left:8px;padding-right:8px}.ac-full-btn{display:inline-block}}
+.ac-card.full{position:fixed;inset:0;z-index:2000;margin:0;border-radius:0;overflow:auto;padding:14px 18px;background:#fff}
+.ac-card.full .ac-scroll{overflow:visible}.ac-card.full table{min-width:0!important}.ac-card.full td{white-space:nowrap}
+.ac-dem td{white-space:nowrap}.ac-dem td.dst{white-space:normal;min-width:130px}
+.ac-dem .ac-in{width:80px}.ac-dem .ac-in.obs{width:140px}
+.ac-dem{font-size:.77rem}.ac-dem th{white-space:normal;vertical-align:bottom;min-width:0}.ac-dem td{padding:5px 5px}.ac-dem .ac-sel{width:auto}
+@media(max-width:899px){.ac-dem{min-width:1150px}}.ac-btn[disabled]{opacity:.5;cursor:default}
 `;
   document.head.appendChild(s);
 }
@@ -335,7 +349,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     tab: "resumen", textos: {}, meta: {}, mapaClientes: {}, paradas: {},
     despacho: [], transito: [], cliente: [],
     filtroDesp: null, clienteDesp: null, clienteTr: "", clienteRes: null,
-    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas"
+    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", ordenDem: { col: "", dir: 1 }, fullDem: false
   };
   contenedor.innerHTML = `<div class="ac"><h2>Atención al Cliente</h2>
     <div class="ac-tabs">
@@ -435,6 +449,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
 
   function pintar() {
     raiz.querySelectorAll(".ac-tab").forEach((b) => b.classList.toggle("on", b.dataset.t === est.tab));
+    raiz.classList.toggle("ancho", est.tab === "demoras");
     const f = { resumen: vistaResumen, despacho: vistaDespacho, transito: vistaTransito, cliente: vistaCliente, demoras: vistaDemoras }[est.tab];
     cuerpo.innerHTML = f();
     conectarPegado();
@@ -458,6 +473,38 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       await setDoc(doc(db, COL, "demorasParametros"), { mapa: est.paramDem, importadoMs: Date.now(), importadoPor: { uid, nombre: yo.nombre || "" } });
     } catch (e) { alertaSuave("No se pudieron guardar los parámetros: " + e.message); }
   }
+  const COLS_DEM = [["factura", "No. factura"], ["revisado", "Revisado"], ["remolque", "Remolque"], ["destino", "Destino"], ["unidad", "Unidad"], ["cita", "Cita"], ["entrada", "Entrada"], ["salida", "Salida"], ["horas", "Horas patio", 1], ["ex", "Horas a facturar", 1], ["demoras", "Demoras", 1], ["diesel", "Diésel", 1], ["total", "Total", 1], ["estatus", "Estatus"], ["obs", "Observaciones"]];
+  // "01/12/2026 02:36 p. m." → "01/12 14:36"; "08/12/2026" → "08/12/26"
+  function corta(t) {
+    const ms = msTexto(t); if (ms == null) return t || "";
+    const d = new Date(ms), con = /\d:\d/.test(t);
+    return con ? `${dd(d.getDate())}/${dd(d.getMonth() + 1)} ${dd(d.getHours())}:${dd(d.getMinutes())}` : `${dd(d.getDate())}/${dd(d.getMonth() + 1)}/${String(d.getFullYear()).slice(2)}`;
+  }
+  function valorOrden(x, col) {
+    const { r, c, k } = x;
+    switch (col) {
+      case "factura": return String(k.factura || "");
+      case "revisado": return k.revisado ? 1 : 0;
+      case "remolque": return num(r.remolque) ?? r.remolque;
+      case "unidad": return num(r.unidad) ?? (r.unidad ? r.unidad : -1);
+      case "destino": return norm(r.destino);
+      case "cita": return msTexto(r.cita) ?? 0;
+      case "entrada": return msTexto(r.entrada) ?? 0;
+      case "salida": return msTexto(r.salida) ?? 9e15;
+      case "horas": return r.horas ?? 0;
+      case "estatus": return k.estatus;
+      case "obs": return norm(k.obs);
+      default: return c[col] ?? 0;
+    }
+  }
+  function ordenarDem(arr) {
+    const { col, dir } = est.ordenDem; if (!col) return arr;
+    return arr.sort((a, b) => {
+      const va = valorOrden(a, col), vb = valorOrden(b, col);
+      if (typeof va === "number" && typeof vb === "number") return (va - vb) * dir;
+      return String(va).localeCompare(String(vb), "es", { numeric: true }) * dir;
+    });
+  }
   const paraExcel = (r) => { const c = capDe(r); return c.revisado && !String(c.factura).trim(); };
   function vistaDemoras() {
     const p = est.paramDem, xs = est.demoras;
@@ -475,7 +522,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       pendientes: filas.filter((x) => !x.k.revisado && !String(x.k.factura).trim()),
       facturadas: filas.filter((x) => String(x.k.factura).trim())
     };
-    const ver = grupos[est.filtroDem] || filas;
+    const ver = ordenarDem((grupos[est.filtroDem] || filas).slice());
     const tot = (arr) => arr.reduce((s, x) => s + x.c.total, 0);
     const chip = (id, t) => `<span class="ac-chip ${est.filtroDem === id ? "on" : ""}" data-fdem="${id}">${t} · ${grupos[id].length}</span>`;
     return `${cajaPegado("demoras")}${par}
@@ -487,16 +534,18 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         <div class="ac-k w"><b>${grupos.revisadas.length}</b><span>Revisadas sin factura · ${pesos(tot(grupos.revisadas))}</span></div>
         <div class="ac-k"><b>${pesos(tot(filas))}</b><span>Total calculado</span></div>
       </div>
-      <div class="ac-card"><div class="ac-filtro">${chip("todas", "Todas")}${chip("revisadas", "Revisadas sin factura")}${chip("pendientes", "Pendientes de revisar")}${chip("facturadas", "Facturadas")}
-        <span class="ac-sub" style="margin-left:auto">El Excel descarga solo las revisadas sin factura (renglones en verde).</span></div>
-      <div class="ac-scroll"><table style="min-width:1250px">
-        <tr><th>No. factura</th><th>Revisado</th><th>Remolque</th><th>Destino</th><th>Unidad</th><th>Cita</th><th>Entrada</th><th>Salida</th><th class="n">Horas patio</th><th class="n">Horas a facturar</th><th class="n">Demoras</th><th class="n">Diésel</th><th class="n">Total</th><th>Estatus</th><th>Observaciones</th></tr>
+      <div class="ac-card ${est.fullDem ? "full" : ""}" data-card-dem><div class="ac-filtro">${chip("todas", "Todas")}${chip("revisadas", "Revisadas sin factura")}${chip("pendientes", "Pendientes de revisar")}${chip("facturadas", "Facturadas")}
+        <span class="ac-sub" style="margin-left:auto">El Excel descarga solo las revisadas sin factura (renglones en verde).</span>
+        ${est.fullDem ? `<button class="ac-btn xls" data-xls ${est.demoras.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${est.demoras.filter(paraExcel).length})</button>` : ""}
+        <button class="ac-btn ac-full-btn" data-full>${est.fullDem ? "✕ Cerrar pantalla completa" : "⤢ Pantalla completa"}</button></div>
+      <div class="ac-scroll"><table class="ac-dem">
+        <tr>${COLS_DEM.map(([id, t, n]) => `<th class="ord ${n ? "n" : ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr>
         ${ver.map(({ r, c, k }) => `<tr class="${paraExcel(r) ? "xl" : ""}" data-clave="${esc(r.clave)}">
           <td><input class="ac-in" data-cap="factura" value="${esc(k.factura)}" placeholder="Capturar…"></td>
           <td><button class="ac-sw ${k.revisado ? "on" : ""}" data-sw aria-label="Revisado"><i></i></button></td>
           <td><b>${esc(r.remolque)}</b>${r.cliente && !/lamb/i.test(r.cliente) ? `<span class="des">${esc(r.cliente)}</span>` : ""}</td>
-          <td>${esc(r.destino || "—")}</td><td>${esc(r.unidad)}</td><td>${esc(r.cita || "—")}</td>
-          <td>${esc(r.entrada)}</td><td>${r.salida ? esc(r.salida) : '<span class="ac-sub">En patio</span>'}</td>
+          <td class="dst">${esc(r.destino || "—")}</td><td>${esc(r.unidad)}</td><td>${esc(r.cita ? corta(r.cita) : "—")}</td>
+          <td title="${esc(r.entrada)}">${esc(corta(r.entrada))}</td><td title="${esc(r.salida)}">${r.salida ? esc(corta(r.salida)) : '<span class="ac-sub">En patio</span>'}</td>
           <td class="n">${r.horas ?? "—"}</td><td class="n"><b>${c.ex}</b></td>
           <td class="n">${c.dias ? `<span class="des">${c.dias} × ${pesos(p.demora)}</span>${pesos(c.demoras)}` : "—"}</td>
           <td class="n">${c.ex ? `<span class="des">${+c.litros.toFixed(2)} L</span>${pesos(c.diesel)}` : "—"}</td>
@@ -506,38 +555,88 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         <tr><td colspan="12"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr>
       </table></div></div>`;
   }
-  function cargarSheetJS() {
-    if (window.XLSX) return Promise.resolve(window.XLSX);
+  function cargarExcelJS() {
+    if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
     return new Promise((ok, mal) => {
-      const s = document.createElement("script");
-      s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
-      s.onload = () => ok(window.XLSX); s.onerror = () => mal(new Error("No se pudo cargar la librería de Excel"));
-      document.head.appendChild(s);
+      const sc = document.createElement("script");
+      sc.src = "https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js";
+      sc.onload = () => ok(window.ExcelJS); sc.onerror = () => mal(new Error("No se pudo cargar la librería de Excel"));
+      document.head.appendChild(sc);
     });
   }
+  // "01/12/2026 02:36 p. m." → fecha de Excel (se guarda como UTC para que no se mueva la hora).
+  const fechaExcel = (t) => { const ms = msTexto(t); if (ms == null) return null; const d = new Date(ms); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes())); };
   async function descargarExcel(boton) {
     const p = est.paramDem;
-    const filas = est.demoras.filter(paraExcel);
+    const filas = ordenarDem(est.demoras.filter(paraExcel).map((r) => ({ r, c: calcularDemora(r, p), k: capDe(r) })));
     if (!filas.length) return;
     const t = boton.textContent; boton.textContent = "Generando…"; boton.disabled = true;
     try {
-      const XLSX = await cargarSheetJS();
-      const enc = ["No. factura", "Revisado", "Remolque", "Linea", "Cliente", "Destino", "Unidad", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras $", "Litros diésel", "Diésel $", "Total $", "Estatus", "Observaciones"];
-      const datos = filas.map((r) => {
-        const c = calcularDemora(r, p), k = capDe(r);
-        return [k.factura, "Sí", r.remolque, r.linea, r.cliente, r.destino, r.unidad, r.cita, r.entrada, r.salida || "En patio", r.horas ?? "", c.ex, c.dias, c.demoras, +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2), k.estatus, k.obs];
-      });
-      const sum = (i) => +datos.reduce((s, d) => s + (+d[i] || 0), 0).toFixed(2);
-      const total = ["", "", "TOTAL", "", "", "", "", "", "", "", "", sum(11), sum(12), sum(13), sum(14), sum(15), sum(16), "", ""];
-      const nota = [`Parámetros: ${p.horasLibres} h libres · ${pesos(p.demora)} por cada 24 h o fracción · ${p.litrosHora} L/h · ${pesos(p.precioDiesel)} por litro`];
-      const ws = XLSX.utils.aoa_to_sheet([enc, ...datos, total, [], nota]);
-      ws["!cols"] = [12, 9, 10, 8, 14, 26, 8, 11, 22, 22, 11, 14, 11, 12, 12, 12, 13, 18, 30].map((w) => ({ wch: w }));
-      for (let i = 1; i <= datos.length + 1; i++) {
-        [13, 15, 16].forEach((col) => { const ref = XLSX.utils.encode_cell({ r: i, c: col }); if (ws[ref]) ws[ref].z = '"$"#,##0.00'; });
-      }
-      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Demoras LW");
+      const ExcelJS = await cargarExcelJS();
+      const CAFE = "FF2C1E0F", CREMA = "FFF5F3F0", ORO = "FFB08D57", LIN = "FFE4DDD4", GRIS = "FF7B6F64", TOT = "FFEDE6DC";
+      const wb = new ExcelJS.Workbook(); wb.creator = "ADREMATASA Interno";
+      const ws = wb.addWorksheet("Demoras LW", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
+        pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 1 } });
+      const enc = ["No. factura", "Remolque", "Línea", "Cliente", "Destino", "Unidad", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total", "Estatus", "Observaciones"];
+      ws.columns = [13, 10, 8, 15, 26, 8, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 19, 30].map((w) => ({ width: w }));
       const h = new Date();
-      XLSX.writeFile(wb, `Demoras_LW_${h.getFullYear()}-${dd(h.getMonth() + 1)}-${dd(h.getDate())}.xlsx`);
+      ws.mergeCells("A1:I1"); ws.getCell("A1").value = "Demoras Lamb Weston";
+      ws.getCell("A1").font = { size: 16, bold: true, color: { argb: CAFE } };
+      ws.mergeCells("A2:I2");
+      ws.getCell("A2").value = `Autotransportes Alanis · Generado el ${dd(h.getDate())}/${dd(h.getMonth() + 1)}/${h.getFullYear()} ${dd(h.getHours())}:${dd(h.getMinutes())} · ${filas.length} caja${filas.length === 1 ? "" : "s"} revisada${filas.length === 1 ? "" : "s"} sin factura`;
+      ws.getCell("A2").font = { size: 10, color: { argb: GRIS } };
+      ws.getRow(1).height = 26; ws.getRow(3).height = 6;
+      try {
+        const logo = wb.addImage({ base64: LOGO_ALANIS.datos, extension: "jpeg" });
+        ws.addImage(logo, { tl: { col: 15.2, row: 0.1 }, ext: { width: 150, height: 44 } });
+      } catch (e) { console.warn("Excel: sin logo", e); }
+      const hr = ws.getRow(4); hr.values = enc; hr.height = 30;
+      hr.eachCell((c) => {
+        c.font = { bold: true, size: 10, color: { argb: "FFFFFFFF" } };
+        c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: CAFE } };
+        c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+        c.border = { bottom: { style: "medium", color: { argb: ORO } } };
+      });
+      const CENTRO = [1, 2, 3, 6, 7, 10, 11, 12], DER = [13, 14, 15, 16], PESOS = [13, 15, 16];
+      filas.forEach(({ r, c, k }, i) => {
+        const fila = ws.getRow(5 + i);
+        fila.values = [k.factura || "", r.remolque, r.linea, r.cliente, r.destino, r.unidad, r.cita, fechaExcel(r.entrada) || r.entrada,
+          r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", r.horas ?? "", c.ex, c.dias, c.demoras, +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2), k.estatus, k.obs || ""];
+        fila.height = 20;
+        for (let col = 1; col <= 18; col++) {
+          const cel = fila.getCell(col);
+          cel.font = { size: 10, color: { argb: CAFE } };
+          cel.alignment = { vertical: "middle", horizontal: CENTRO.includes(col) ? "center" : DER.includes(col) ? "right" : "left", indent: col >= 17 ? 1 : 0 };
+          if (i % 2 === 1) cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: CREMA } };
+          cel.border = { bottom: { style: "thin", color: { argb: LIN } } };
+          if (PESOS.includes(col)) cel.numFmt = '"$"#,##0.00';
+          if (col === 14) cel.numFmt = '#,##0.0 "L"';
+          if (col === 8 || col === 9) cel.numFmt = "dd/mm/yyyy hh:mm";
+          if (col === 9 && !r.salida) cel.font = { size: 10, italic: true, color: { argb: GRIS } };
+          if (col === 16) cel.font = { size: 10, bold: true, color: { argb: CAFE } };
+          if (col === 17 && k.estatus === ESTATUS_DEMORA[1]) cel.font = { size: 10, bold: true, color: { argb: "FFB26A00" } };
+        }
+      });
+      const ini = 5, fin = 4 + filas.length, tr = ws.getRow(fin + 1), L = (n) => String.fromCharCode(64 + n);
+      tr.getCell(1).value = "TOTAL"; tr.height = 22;
+      [11, 12, 13, 14, 15, 16].forEach((col) => {
+        const v = filas.reduce((s2, x) => s2 + [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, x.c.ex, x.c.dias, x.c.demoras, x.c.litros, x.c.diesel, x.c.total][col], 0);
+        tr.getCell(col).value = { formula: `SUM(${L(col)}${ini}:${L(col)}${fin})`, result: +v.toFixed(2) };
+      });
+      for (let col = 1; col <= 18; col++) {
+        const cel = tr.getCell(col);
+        cel.font = { bold: true, size: 10.5, color: { argb: CAFE } };
+        cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TOT } };
+        cel.border = { top: { style: "medium", color: { argb: CAFE } } };
+        cel.alignment = { vertical: "middle", horizontal: DER.includes(col) ? "right" : col >= 11 ? "center" : "left" };
+        if (PESOS.includes(col)) cel.numFmt = '"$"#,##0.00';
+        if (col === 14) cel.numFmt = '#,##0.0 "L"';
+      }
+      ws.autoFilter = { from: "A4", to: `R${fin}` };
+      const buf = await wb.xlsx.writeBuffer();
+      const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+      const a = document.createElement("a"); a.href = url; a.download = `Demoras_LW_${h.getFullYear()}-${dd(h.getMonth() + 1)}-${dd(h.getDate())}.xlsx`;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
     } catch (e) { alertaSuave(e.message); }
     finally { boton.textContent = t; boton.disabled = false; }
   }
@@ -548,7 +647,14 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       if (!isFinite(v) || v < 0) { el.value = est.paramDem[el.dataset.par]; return; }
       est.paramDem = { ...est.paramDem, [el.dataset.par]: v }; guardarParametros(); pintar();
     }));
-    const xb = cuerpo.querySelector("[data-xls]"); if (xb) xb.addEventListener("click", () => descargarExcel(xb));
+    cuerpo.querySelectorAll("[data-xls]").forEach((xb) => xb.addEventListener("click", () => descargarExcel(xb)));
+    cuerpo.querySelectorAll("[data-ord]").forEach((th) => th.addEventListener("click", () => {
+      const col = th.dataset.ord, o = est.ordenDem;
+      est.ordenDem = o.col === col ? (o.dir > 0 ? { col, dir: -1 } : { col: "", dir: 1 }) : { col, dir: 1 };
+      pintar();
+    }));
+    const fb = cuerpo.querySelector("[data-full]");
+    if (fb) fb.addEventListener("click", () => { est.fullDem = !est.fullDem; pintar(); });
     cuerpo.querySelectorAll("tr[data-clave]").forEach((tr) => {
       const clave = tr.dataset.clave;
       tr.querySelectorAll("[data-cap]").forEach((el) => el.addEventListener("change", () => {
@@ -809,6 +915,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     }));
   }
 
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape" && est.fullDem && document.body.contains(raiz)) { est.fullDem = false; pintar(); }
+  });
   cargar();
 }
 
