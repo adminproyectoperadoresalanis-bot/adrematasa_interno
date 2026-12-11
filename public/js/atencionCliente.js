@@ -34,6 +34,13 @@
 //      cliente / descargada) y un bloque "Destino · informativo": tránsito
 //      (arribo − salida, o "en curso" hasta la hora del reporte), puntualidad
 //      contra la cita y horas en cliente. El pegado anterior sigue sirviendo.
+//      DOS PEGADOS (2026-12-09): Seguimiento › Pendientes (patio, tránsito,
+//      arribo; se reemplaza en cada pegado, doc "demoras") y Seguimiento ›
+//      Terminados (viajes descargados; se ACUMULAN por id de viaje en
+//      atencion_cliente/demorasViajes, así no se pierden al cambiar el rango).
+//      Si un viaje está en los dos, gana Terminados. De Pendientes se ignoran
+//      registros viejos sin descargar cuyo estatus ya no es PATIO/TRANSITO/
+//      ARRIBO (p. ej. PROGRAMADO EXPORTACION de 2023). Filtro por mes de entrada.
 // Se agrupa por "Cliente 2" (quien paga). Tránsito y En cliente no traen esa
 // columna: se toma del despacho (catálogo cliente → cliente 2 que se va
 // acumulando en atencion_cliente/clientes); si no aparece, se usa "Cliente".
@@ -70,7 +77,8 @@ const TABLAS = {
   despacho: { titulo: "Despacho", requeridas: ["status", "remolque", "cliente", "fecha cita", "hora cita"] },
   transito: { titulo: "En tránsito", requeridas: ["status", "remolque", "cliente", "posicion_actual", "actualizacion"] },
   cliente: { titulo: "En cliente", requeridas: ["status", "remolque", "cliente", "arribo impo", "horas cliente"] },
-  demoras: { titulo: "Vista general (Lamb Weston)", requeridas: ["remolque", "entrada", "horas patio"] }
+  demoras: { titulo: "Seguimiento › Pendientes", requeridas: ["remolque", "entrada", "horas patio"] },
+  demorasTerm: { titulo: "Seguimiento › Terminados", requeridas: ["id", "remolque", "entrada", "horasenpatio", "descargado"] }
 };
 
 // ---------------------------------------------------------------- utilerías
@@ -236,11 +244,28 @@ function modeloDemoras(texto) {
       destino: g(f, "destino"), unidad: g(f, "unidad"),
       cita: g(f, "fecha_hora_cita") || g(f, "fecha cita") || g(f, "fecha_cita"), entrada, salida: g(f, "salida"),
       horas: num(g(f, "horasenpatio", "horas patio")), facturaPegada: g(f, "factura"),
-      vista: !!tv, talon: g(f, "talon", "# talon"), arribo: g(f, "arribo cliente"), descargado: g(f, "descargado"),
+      vista: !!tv, id: g(f, "id"), status: g(f, "status_remolque_desc"), talon: g(f, "talon", "# talon"), arribo: g(f, "arribo cliente"), descargado: g(f, "descargado"),
       puntualidad: num(g(f, "puntualidad")), faltan: g(f, "eta_importacion"), corte: g(f, "ultima_actualizacion")
     };
   });
 }
+// Junta Pendientes (último pegado) + Terminados acumulados. Devuelve también cuántos se ignoraron.
+const vigenteDem = (r) => !r.vista || !!r.descargado || /patio|transito|arribo/i.test(norm(r.status));
+function combinarDemoras(pendientes, viajes) {
+  const term = Object.values(viajes || {}).filter((r) => r && r.remolque);
+  const ids = new Set(term.map((r) => r.id));
+  let ignorados = 0;
+  const pend = (pendientes || []).filter((r) => {
+    if (r.id && ids.has(r.id)) return false;
+    if (!vigenteDem(r)) { ignorados++; return false; }
+    return true;
+  });
+  return { filas: [...pend, ...term], ignorados };
+}
+const MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic"];
+const mesDe = (t) => { const ms = msTexto(t); if (ms == null) return ""; const d = new Date(ms); return `${d.getFullYear()}-${dd(d.getMonth() + 1)}`; };
+const mesTxt = (k) => { const [a, m] = k.split("-"); return `${MESES[+m - 1]} ${a}`; };
+
 // Etapa y bloque de destino (informativo). "ahora" = hora del reporte si viene.
 const ETAPAS_DEM = { patio: ["En patio", "pat"], transito: ["En tránsito", "tra"], cliente: ["En cliente", "cli"], descargada: ["Descargada", "des"], salio: ["Salió de patio", "tra"] };
 function destinoDemora(r, ahoraMs) {
@@ -356,6 +381,7 @@ function inyectarEstilos() {
 .ac-dem td.d,.ac-dem th.d{background:#f6f9fc}.ac-en{color:#1f5f99;font-style:italic}
 .ac-et{display:inline-block;border-radius:10px;padding:1px 8px;font-size:.7rem;font-weight:700;white-space:nowrap}.ac-et.pat{background:#f3ebdf;color:#7a5a2a}.ac-et.tra{background:#e8f1fa;color:#1f5f99}.ac-et.cli{background:#e3f2e8;color:var(--ok)}.ac-et.des{background:#eee9e3;color:var(--g)}
 .ac-pu{font-weight:700}.ac-pu.ok{color:var(--ok)}.ac-pu.tarde{color:var(--bad)}
+.ac-dos{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:899px){.ac-dos{grid-template-columns:1fr}}
 .ac tr.xl td{background:#f2f8f3}.ac td .des{display:block;color:var(--g);font-size:.7rem}
 .ac-btn.xls{background:#1d6f42;color:#fff;border-color:#1d6f42}
 .ac th.ord{cursor:pointer;user-select:none}.ac th.ord:hover{color:var(--c)}.ac th.ord.on{color:var(--c)}.ac th.ord .fl{display:inline-block;width:10px;margin-left:2px;font-size:.62rem;color:var(--oro)}
@@ -379,7 +405,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     tab: "resumen", textos: {}, meta: {}, mapaClientes: {}, paradas: {},
     despacho: [], transito: [], cliente: [],
     filtroDesp: null, clienteDesp: null, clienteTr: "", clienteRes: null,
-    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", etapaDem: "todas", ordenDem: { col: "", dir: 1 }, fullDem: false
+    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", etapaDem: "todas", mesDem: "", viajes: {}, ignoradosDem: 0, ordenDem: { col: "", dir: 1 }, fullDem: false
   };
   contenedor.innerHTML = `<div class="ac"><h2>Atención al Cliente</h2>
     <div class="ac-tabs">
@@ -396,13 +422,14 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
 
   async function cargar() {
     try {
-      const ids = ["despacho", "transito", "cliente", "clientes", "paradas", "demoras", "demorasCaptura", "demorasParametros"];
+      const ids = ["despacho", "transito", "cliente", "clientes", "paradas", "demoras", "demorasCaptura", "demorasParametros", "demorasViajes"];
       const snaps = await Promise.all(ids.map((id) => getDoc(doc(db, COL, id))));
       snaps.forEach((s, k) => {
         const d = s.exists() ? s.data() : null; if (!d) return;
         if (ids[k] === "clientes") est.mapaClientes = d.mapa || {};
         else if (ids[k] === "paradas") est.paradas = d.mapa || {};
         else if (ids[k] === "demorasCaptura") est.captura = d.mapa || {};
+        else if (ids[k] === "demorasViajes") { est.viajes = d.mapa || {}; est.meta.demorasTerm = d; }
         else if (ids[k] === "demorasParametros") est.paramDem = { ...PARAM_DEMORAS, ...(d.mapa || {}) };
         else { est.textos[ids[k]] = d.texto || ""; est.meta[ids[k]] = d; }
       });
@@ -418,7 +445,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     est.despacho = (est.textos.despacho && modeloDespacho(est.textos.despacho)) || [];
     est.transito = (est.textos.transito && modeloTransito(est.textos.transito)) || [];
     est.cliente = (est.textos.cliente && modeloCliente(est.textos.cliente)) || [];
-    est.demoras = (est.textos.demoras && modeloDemoras(est.textos.demoras)) || [];
+    const comb = combinarDemoras((est.textos.demoras && modeloDemoras(est.textos.demoras)) || [], est.viajes);
+    est.demoras = comb.filas; est.ignoradosDem = comb.ignorados;
     const ahora = Date.now();
     est.transito.forEach((u) => { u.cliente2 = cliente2De(u.cliente); u.e = calcularEta(u, ahora, est.paradas); });
     est.cliente.forEach((u) => { u.cliente2 = cliente2De(u.cliente); });
@@ -426,6 +454,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
 
   // Guardar un pegado
   async function guardarPegado(tipo, texto) {
+    if (tipo === "demorasTerm") return guardarTerminados(texto);
     const modelo = tipo === "despacho" ? modeloDespacho(texto) : tipo === "transito" ? modeloTransito(texto) : tipo === "demoras" ? modeloDemoras(texto) : modeloCliente(texto);
     if (!modelo) return { ok: false, msg: `Esto no parece la tabla de ${TABLAS[tipo].titulo}: copia desde Adrematasa incluyendo la fila de encabezados.` };
     if (!modelo.length) return { ok: false, msg: "Se reconoció el encabezado pero no hay renglones." };
@@ -447,6 +476,25 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     recalcular();
     return { ok: true, msg: `Listo: ${modelo.length} renglones.` };
   }
+  async function guardarTerminados(texto) {
+    const t = leerTabla(texto, TABLAS.demorasTerm.requeridas);
+    if (!t) return { ok: false, msg: "Esto no parece Seguimiento › Terminados: copia desde Adrematasa incluyendo la fila de encabezados." };
+    const filas = (modeloDemoras(texto) || []).filter((r) => r.id && r.descargado);
+    if (!filas.length) return { ok: false, msg: "No encontré viajes descargados en lo que pegaste." };
+    const nuevos = filas.filter((r) => !est.viajes[r.id]).length;
+    const mapa = {}; filas.forEach((r) => { mapa[r.id] = r; });
+    const por = { uid, nombre: yo.nombre || "" };
+    try {
+      await setDoc(doc(db, COL, "demorasViajes"), { mapa, importadoMs: Date.now(), importadoPor: por, filas: filas.length }, { merge: true });
+    } catch (e) {
+      console.error("atencionCliente: no se pudo guardar terminados", e);
+      return { ok: false, msg: "No se pudo guardar: " + e.message };
+    }
+    est.viajes = { ...est.viajes, ...mapa };
+    est.meta.demorasTerm = { importadoMs: Date.now(), importadoPor: por, filas: filas.length };
+    recalcular();
+    return { ok: true, msg: `Listo: ${filas.length} viajes (${nuevos} nuevos). Ya hay ${Object.keys(est.viajes).length} terminados guardados.` };
+  }
   async function guardarParada(u, idx) {
     const clave = `${u.remolque}|${u.carro}`;
     const mapa = { ...est.paradas, [clave]: idx };
@@ -464,17 +512,17 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <textarea data-pegar="${tipo}" placeholder="Clic aquí y Ctrl+V"></textarea><div class="ac-msg"></div></div>`;
   }
   function conectarPegado() {
-    const ta = cuerpo.querySelector("textarea[data-pegar]"); if (!ta) return;
-    ta.addEventListener("paste", (ev) => {
+    cuerpo.querySelectorAll("textarea[data-pegar]").forEach((ta) => ta.addEventListener("paste", (ev) => {
       ev.preventDefault();
+      const tipo = ta.dataset.pegar;
       const texto = (ev.clipboardData || window.clipboardData).getData("text/plain");
-      const msg = cuerpo.querySelector(".ac-msg");
+      const msg = ta.parentElement.querySelector(".ac-msg");
       msg.className = "ac-msg"; msg.textContent = "Guardando…";
-      guardarPegado(ta.dataset.pegar, texto).then((r) => {
-        if (r.ok) { pintar(); const m2 = cuerpo.querySelector(".ac-msg"); if (m2) { m2.className = "ac-msg ok"; m2.textContent = r.msg; } }
+      guardarPegado(tipo, texto).then((r) => {
+        if (r.ok) { pintar(); const m2 = cuerpo.querySelector(`textarea[data-pegar="${tipo}"]`)?.parentElement.querySelector(".ac-msg"); if (m2) { m2.className = "ac-msg ok"; m2.textContent = r.msg; } }
         else { msg.className = "ac-msg err"; msg.textContent = r.msg; }
       });
-    });
+    }));
   }
 
   function pintar() {
@@ -553,9 +601,11 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div><label>Diésel (litros por hora)</label><input type="number" min="0" step="0.1" data-par="litrosHora" value="${p.litrosHora}"></div>
       <div><label>Precio diésel ($/litro)</label><input type="number" min="0" step="0.01" data-par="precioDiesel" value="${p.precioDiesel}"></div>
       <button class="ac-btn xls" data-xls ${xs.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${xs.filter(paraExcel).length})</button></div>`;
-    if (!xs.length) return cajaPegado("demoras") + par;
+    const cajas = `<div class="ac-dos">${cajaPegado("demoras")}${cajaPegado("demorasTerm").replace("Último pegado", "Se acumulan · último pegado")}</div>`;
+    if (!xs.length) return cajas + par;
     const ahoraRep = est.meta.demoras && est.meta.demoras.importadoMs;
-    const todas = xs.map((r) => ({ r, c: calcularDemora(r, p), k: capDe(r), d: destinoDemora(r, ahoraRep) }));
+    const meses = [...new Set(xs.map((r) => mesDe(r.entrada)).filter(Boolean))].sort().reverse();
+    const todas = xs.filter((r) => !est.mesDem || mesDe(r.entrada) === est.mesDem).map((r) => ({ r, c: calcularDemora(r, p), k: capDe(r), d: destinoDemora(r, ahoraRep) }));
     const porEtapa = (e) => todas.filter((x) => (e === "transito" ? ["transito", "salio"].includes(x.d.etapa) : x.d.etapa === e));
     const filas = est.etapaDem === "todas" ? todas : porEtapa(est.etapaDem);
     const grupos = {
@@ -570,7 +620,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     const chipE = (id, t, n) => `<span class="ac-chip ${est.etapaDem === id ? "on" : ""}" data-edem="${id}">${t} · ${n}</span>`;
     const vista = xs.some((r) => r.vista);
     const pu = (v) => v == null ? "—" : v <= 0 ? `<span class="ac-pu ok">${v < 0 ? Math.abs(v) + " h antes" : "A tiempo"}</span>` : `<span class="ac-pu tarde">${v} h tarde</span>`;
-    return `${cajaPegado("demoras")}${par}
+    return `${cajas}${par}
       <div class="ac-formula"><b>Cálculo (solo patio):</b> Horas a facturar = Horas patio − ${p.horasLibres}. Demoras = ${pesos(p.demora)} por cada 24 h o fracción (día completo). Diésel = Horas a facturar × ${p.litrosHora} L × ${pesos(p.precioDiesel)} (proporcional). Total = Demoras + Diésel. "Se reagendó" es solo informativo.
         <br><b>Destino (informativo, no se cobra):</b> Tránsito = Arribo − Salida; si no ha llegado cuenta hasta la hora del reporte ("en curso"). Puntualidad = Arribo contra la cita. En cliente = Arribo hasta Descargado, o hasta la hora del reporte si sigue sin descargar.${vista ? "" : ' <span style="color:var(--wa)">Este pegado es el formato anterior: para ver tránsito y destino pega la <b>Vista general</b> de Adrematasa.</span>'}</div>
       <div class="ac-kpis">
@@ -582,6 +632,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         <div class="ac-k"><b>${pesos(tot(filas))}</b><span>Total calculado</span></div>
       </div>
       <div class="ac-card ${est.fullDem ? "full" : ""}" data-card-dem>
+      <div class="ac-filtro"><span class="ac-sub" style="width:44px">Mes</span><select class="ac-btn" data-mes-dem><option value="">Todos los meses</option>${meses.map((m) => `<option value="${m}" ${m === est.mesDem ? "selected" : ""}>${mesTxt(m)}</option>`).join("")}</select>
+        ${est.ignoradosDem ? `<span class="ac-sub" title="Registros de Pendientes sin descargar cuyo estatus ya no es patio, tránsito ni arribo (p. ej. PROGRAMADO EXPORTACION de 2023).">· ${est.ignoradosDem} registro${est.ignoradosDem === 1 ? "" : "s"} viejo${est.ignoradosDem === 1 ? "" : "s"} de Pendientes ignorado${est.ignoradosDem === 1 ? "" : "s"}</span>` : ""}</div>
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Etapa</span>${chipE("todas", "Todas", todas.length)}${chipE("patio", "En patio", porEtapa("patio").length)}${chipE("transito", "En tránsito", porEtapa("transito").length)}${chipE("cliente", "En cliente", porEtapa("cliente").length)}${chipE("descargada", "Descargadas", porEtapa("descargada").length)}</div>
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Cobro</span>${chip("todas", "Todas")}${chip("revisadas", "Revisadas sin factura")}${chip("pendientes", "Pendientes de revisar")}${chip("facturadas", "Facturadas")}
         <span class="ac-sub" style="margin-left:auto">El Excel descarga solo las revisadas sin factura (renglones en verde).</span>
@@ -700,6 +752,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   }
   function conectarDemoras() {
     cuerpo.querySelectorAll("[data-fdem]").forEach((el) => el.addEventListener("click", () => { est.filtroDem = el.dataset.fdem; pintar(); }));
+    const ms = cuerpo.querySelector("[data-mes-dem]"); if (ms) ms.addEventListener("change", () => { est.mesDem = ms.value; pintar(); });
     cuerpo.querySelectorAll("[data-edem]").forEach((el) => el.addEventListener("click", () => { est.etapaDem = el.dataset.edem; pintar(); }));
     cuerpo.querySelectorAll("[data-par]").forEach((el) => el.addEventListener("change", () => {
       const v = parseFloat(el.value);
@@ -981,4 +1034,4 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
 }
 
 // Para pruebas
-export const _pruebas = { modeloDemoras, calcularDemora, destinoDemora, PARAM_DEMORAS, leerTabla, modeloDespacho, modeloTransito, modeloCliente, calcularEta, paradasDe, paradaDeducida };
+export const _pruebas = { combinarDemoras, modeloDemoras, calcularDemora, destinoDemora, PARAM_DEMORAS, leerTabla, modeloDespacho, modeloTransito, modeloCliente, calcularEta, paradasDe, paradaDeducida };

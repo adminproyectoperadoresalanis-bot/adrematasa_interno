@@ -953,7 +953,7 @@ service cloud.firestore {
     match /atencion_cliente/{id} {
       allow read: if usuarioActivoValido() && tieneAccesoUtilidad('atencionCliente');
       allow write: if usuarioActivoValido() && tieneAccesoUtilidad('atencionCliente')
-        && id in ['despacho', 'transito', 'cliente', 'clientes', 'paradas', 'demoras', 'demorasCaptura', 'demorasParametros']
+        && id in ['despacho', 'transito', 'cliente', 'clientes', 'paradas', 'demoras', 'demorasCaptura', 'demorasParametros', 'demorasViajes']
         && request.resource.data.keys().hasOnly(['texto', 'filas', 'importadoMs', 'importadoEn', 'importadoPor', 'mapa'])
         && request.resource.data.importadoPor.uid == request.auth.uid
         && (!('texto' in request.resource.data) || (request.resource.data.texto is string && request.resource.data.texto.size() < 900000));
