@@ -51,6 +51,7 @@
 //      Si sigue sin descargar, se calcula hasta la hora del reporte (en curso).
 //      Si llegó ANTES de la cita, las horas libres corren desde la cita
 //      (decisión de Ivan, 2026-12-11): base = lo que pase después, arribo o cita.
+//      Al pasar el mouse (o tocar) una fila, se ilumina completa (2026-12-11).
 // Se agrupa por "Cliente 2" (quien paga). Tránsito y En cliente no traen esa
 // columna: se toma del despacho (catálogo cliente → cliente 2 que se va
 // acumulando en atencion_cliente/clientes); si no aparece, se usa "Cliente".
@@ -404,6 +405,9 @@ function inyectarEstilos() {
 .ac-dem td.d,.ac-dem th.d{background:#f6f9fc}.ac-en{color:#1f5f99;font-style:italic}
 .ac-et{display:inline-block;border-radius:10px;padding:1px 8px;font-size:.7rem;font-weight:700;white-space:nowrap}.ac-et.pat{background:#f3ebdf;color:#7a5a2a}.ac-et.tra{background:#e8f1fa;color:#1f5f99}.ac-et.cli{background:#e3f2e8;color:var(--ok)}.ac-et.des{background:#eee9e3;color:var(--g)}
 .ac-pu{font-weight:700}.ac-pu.ok{color:var(--ok)}.ac-pu.tarde{color:var(--bad)}
+.ac .ac-dem tr[data-clave] td{transition:background-color .15s ease,box-shadow .15s ease}
+.ac .ac-dem tr[data-clave]:hover td,.ac .ac-dem tr[data-clave]:focus-within td{background:#f6ecd9}
+.ac .ac-dem tr[data-clave]:hover td:first-child,.ac .ac-dem tr[data-clave]:focus-within td:first-child{box-shadow:inset 3px 0 0 var(--oro)}
 .ac-par-sep{width:1px;align-self:stretch;background:var(--b);margin:0 4px}
 .ac-dos{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:899px){.ac-dos{grid-template-columns:1fr}}
 .ac tr.xl td{background:#f2f8f3}.ac td .des{display:block;color:var(--g);font-size:.7rem}
