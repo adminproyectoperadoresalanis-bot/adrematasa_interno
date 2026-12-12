@@ -46,6 +46,11 @@
 //      los no descargados reemplazan a los pendientes (solo si el pegado trae
 //      alguno). CORTE: solo cuentan citas del 01/12/2026 en adelante (LW no
 //      acepta demoras anteriores); las cajas en patio aún sin cita sí se ven.
+//      ESTADÍA EN DESTINO (2026-12-11): horas en cliente − horas libres de
+//      descarga (24); $8,640 por cada 24 h o fracción. Total = patio + destino.
+//      Si sigue sin descargar, se calcula hasta la hora del reporte (en curso).
+//      Si llegó ANTES de la cita, las horas libres corren desde la cita
+//      (decisión de Ivan, 2026-12-11): base = lo que pase después, arribo o cita.
 // Se agrupa por "Cliente 2" (quien paga). Tránsito y En cliente no traen esa
 // columna: se toma del despacho (catálogo cliente → cliente 2 que se va
 // acumulando en atencion_cliente/clientes); si no aparece, se usa "Cliente".
@@ -233,7 +238,7 @@ function modeloCliente(texto) {
 }
 
 // Demoras LW
-const PARAM_DEMORAS = { horasLibres: 24, demora: 3780, litrosHora: 2.5, precioDiesel: 29 };
+const PARAM_DEMORAS = { horasLibres: 24, demora: 3780, litrosHora: 2.5, precioDiesel: 29, horasLibresDesc: 24, estadiaDia: 8640 };
 const ESTATUS_DEMORA = ["Descarga en tiempo", "Se reagendó"];
 const claveDemora = (rem, entrada) => `${String(rem).replace(/[^A-Za-z0-9]/g, "")}_${String(entrada).replace(/[^0-9ap]/gi, "").toLowerCase()}`;
 // Pegado nuevo = "Vista general" de Adrematasa; el anterior (Horas patio) sigue sirviendo.
@@ -285,8 +290,16 @@ function destinoDemora(r, ahoraMs) {
   const h = (a, b) => Math.max(0, Math.round((b - a) / 36e5));
   const transito = sal == null || !r.vista ? null : h(sal, arr ?? ahora);
   const enCliente = arr == null ? null : h(arr, des ?? ahora);
+  const baseCobro = arr == null ? null : (cita != null && cita > arr ? cita : arr);
+  const enClienteCobro = arr == null ? null : h(baseCobro, des ?? ahora);
   const puntualidad = r.puntualidad != null ? r.puntualidad : arr != null && cita != null ? Math.round((arr - cita) / 36e5) : null;
-  return { etapa, transito, transitoCurso: transito != null && arr == null, enCliente, clienteCurso: enCliente != null && des == null, puntualidad: arr != null ? puntualidad : null };
+  return { enClienteCobro, desdeCita: baseCobro != null && baseCobro !== arr, etapa, transito, transitoCurso: transito != null && arr == null, enCliente, clienteCurso: enCliente != null && des == null, puntualidad: arr != null ? puntualidad : null };
+}
+// Estadía en destino: sobre las horas en cliente (arribo → descargado, o hasta el reporte).
+function calcularEstadia(d, p) {
+  const exC = d.enClienteCobro == null ? 0 : Math.max(0, d.enClienteCobro - p.horasLibresDesc);
+  const diasC = exC > 0 ? Math.ceil(exC / 24) : 0;
+  return { exC, diasC, estadia: diasC * p.estadiaDia };
 }
 function calcularDemora(r, p) {
   const horas = r.horas ?? 0;
@@ -391,6 +404,7 @@ function inyectarEstilos() {
 .ac-dem td.d,.ac-dem th.d{background:#f6f9fc}.ac-en{color:#1f5f99;font-style:italic}
 .ac-et{display:inline-block;border-radius:10px;padding:1px 8px;font-size:.7rem;font-weight:700;white-space:nowrap}.ac-et.pat{background:#f3ebdf;color:#7a5a2a}.ac-et.tra{background:#e8f1fa;color:#1f5f99}.ac-et.cli{background:#e3f2e8;color:var(--ok)}.ac-et.des{background:#eee9e3;color:var(--g)}
 .ac-pu{font-weight:700}.ac-pu.ok{color:var(--ok)}.ac-pu.tarde{color:var(--bad)}
+.ac-par-sep{width:1px;align-self:stretch;background:var(--b);margin:0 4px}
 .ac-dos{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:899px){.ac-dos{grid-template-columns:1fr}}
 .ac tr.xl td{background:#f2f8f3}.ac td .des{display:block;color:var(--g);font-size:.7rem}
 .ac-btn.xls{background:#1d6f42;color:#fff;border-color:#1d6f42}
@@ -575,8 +589,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     } catch (e) { alertaSuave("No se pudieron guardar los parámetros: " + e.message); }
   }
   const COLS_DEM = [["factura", "No. factura"], ["revisado", "Revisado"], ["talon", "Talón"], ["remolque", "Remolque"], ["unidad", "Unidad"], ["destino", "Destino"], ["etapa", "Etapa"],
-    ["cita", "Cita"], ["entrada", "Entrada"], ["salida", "Salida"], ["horas", "Horas patio", 1], ["ex", "Horas a facturar", 1], ["demoras", "Demoras", 1], ["diesel", "Diésel", 1], ["total", "Total", 1],
-    ["transito", "Tránsito", 1, "d"], ["arribo", "Arribo", 0, "d"], ["puntualidad", "Puntualidad", 0, "d"], ["encliente", "En cliente", 1, "d"], ["estatus", "Estatus"], ["obs", "Observaciones"]];
+    ["cita", "Cita"], ["entrada", "Entrada"], ["salida", "Salida"], ["horas", "Horas patio", 1], ["ex", "Horas a facturar", 1], ["demoras", "Demoras", 1], ["diesel", "Diésel", 1], ["total", "Total patio", 1],
+    ["transito", "Tránsito", 1, "d"], ["arribo", "Arribo", 0, "d"], ["puntualidad", "Puntualidad", 0, "d"], ["encliente", "En cliente", 1, "d"], ["exC", "Horas a cobrar", 1, "d"], ["estadia", "Estadía", 1, "d"],
+    ["totalGen", "Total", 1], ["estatus", "Estatus"], ["obs", "Observaciones"]];
   const ORDEN_ETAPA = { patio: 0, salio: 1, transito: 1, cliente: 2, descargada: 3 };
   // "01/12/2026 02:36 p. m." → "01/12 14:36"; "08/12/2026" → "08/12/26"
   function corta(t) {
@@ -615,22 +630,29 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       return String(va).localeCompare(String(vb), "es", { numeric: true }) * dir;
     });
   }
+  function filaDem(r) {
+    const p = est.paramDem, d = destinoDemora(r, est.meta.demoras && est.meta.demoras.importadoMs);
+    const c = calcularDemora(r, p), e = calcularEstadia(d, p);
+    return { r, k: capDe(r), d, c: { ...c, ...e, totalGen: c.total + e.estadia } };
+  }
   const paraExcel = (r) => { const c = capDe(r); return c.revisado && !String(c.factura).trim(); };
   function vistaDemoras() {
     const p = est.paramDem, xs = est.demoras;
     const par = `<div class="ac-par">
-      <div><label>Horas libres</label><input type="number" min="0" step="1" data-par="horasLibres" value="${p.horasLibres}"></div>
+      <div><label>Horas libres (patio)</label><input type="number" min="0" step="1" data-par="horasLibres" value="${p.horasLibres}"></div>
       <div><label>Demoras ($ por cada 24 h)</label><input type="number" min="0" step="0.01" data-par="demora" value="${p.demora}"></div>
       <div><label>Diésel (litros por hora)</label><input type="number" min="0" step="0.1" data-par="litrosHora" value="${p.litrosHora}"></div>
       <div><label>Precio diésel ($/litro)</label><input type="number" min="0" step="0.01" data-par="precioDiesel" value="${p.precioDiesel}"></div>
+      <div class="ac-par-sep"></div>
+      <div><label>Horas libres (descarga)</label><input type="number" min="0" step="1" data-par="horasLibresDesc" value="${p.horasLibresDesc}"></div>
+      <div><label>Estadía destino ($ por cada 24 h)</label><input type="number" min="0" step="0.01" data-par="estadiaDia" value="${p.estadiaDia}"></div>
       <button class="ac-btn xls" data-xls ${xs.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${xs.filter(paraExcel).length})</button></div>`;
     const nTerm = Object.keys(est.viajes).length, mt = est.meta.demorasTerm;
     const cajas = cajaPegado("demoras").replace("Último pegado:", "Pendientes: último pegado").replace("y pégala aquí.", `y pégala aquí. Pendientes reemplaza a los pendientes; Terminados se va acumulando. Solo cuentan citas del <b>${CORTE_CITA_TXT}</b> en adelante.`)
       .replace(/(<textarea)/, `<span class="ac-sub" style="display:block;margin-top:2px">Terminados guardados: ${nTerm}${mt && mt.importadoMs ? ` · último pegado ${fmtFH(mt.importadoMs)}${mt.importadoPor && mt.importadoPor.nombre ? " por " + esc(mt.importadoPor.nombre) : ""}` : ""}</span>$1`);
     if (!xs.length) return cajas + par;
-    const ahoraRep = est.meta.demoras && est.meta.demoras.importadoMs;
     const meses = [...new Set(xs.map((r) => mesDe(r.cita || r.entrada)).filter(Boolean))].sort().reverse();
-    const todas = xs.filter((r) => !est.mesDem || mesDe(r.cita || r.entrada) === est.mesDem).map((r) => ({ r, c: calcularDemora(r, p), k: capDe(r), d: destinoDemora(r, ahoraRep) }));
+    const todas = xs.filter((r) => !est.mesDem || mesDe(r.cita || r.entrada) === est.mesDem).map(filaDem);
     const porEtapa = (e) => todas.filter((x) => (e === "transito" ? ["transito", "salio"].includes(x.d.etapa) : x.d.etapa === e));
     const filas = est.etapaDem === "todas" ? todas : porEtapa(est.etapaDem);
     const grupos = {
@@ -640,21 +662,23 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       facturadas: filas.filter((x) => String(x.k.factura).trim())
     };
     const ver = ordenarDem((grupos[est.filtroDem] || filas).slice());
-    const tot = (arr) => arr.reduce((s, x) => s + x.c.total, 0);
+    const tot = (arr, k = "totalGen") => arr.reduce((s, x) => s + x.c[k], 0);
     const chip = (id, t) => `<span class="ac-chip ${est.filtroDem === id ? "on" : ""}" data-fdem="${id}">${t} · ${grupos[id].length}</span>`;
     const chipE = (id, t, n) => `<span class="ac-chip ${est.etapaDem === id ? "on" : ""}" data-edem="${id}">${t} · ${n}</span>`;
     const vista = xs.some((r) => r.vista);
     const pu = (v) => v == null ? "—" : v <= 0 ? `<span class="ac-pu ok">${v < 0 ? Math.abs(v) + " h antes" : "A tiempo"}</span>` : `<span class="ac-pu tarde">${v} h tarde</span>`;
     return `${cajas}${par}
       <div class="ac-formula"><b>Cálculo (solo patio):</b> Horas a facturar = Horas patio − ${p.horasLibres}. Demoras = ${pesos(p.demora)} por cada 24 h o fracción (día completo). Diésel = Horas a facturar × ${p.litrosHora} L × ${pesos(p.precioDiesel)} (proporcional). Total = Demoras + Diésel. "Se reagendó" es solo informativo.
-        <br><b>Destino (informativo, no se cobra):</b> Tránsito = Arribo − Salida; si no ha llegado cuenta hasta la hora del reporte ("en curso"). Puntualidad = Arribo contra la cita. En cliente = Arribo hasta Descargado, o hasta la hora del reporte si sigue sin descargar.${vista ? "" : ' <span style="color:var(--wa)">Este pegado es el formato anterior: para ver tránsito y destino pega la <b>Vista general</b> de Adrematasa.</span>'}</div>
+        <br><b>Destino:</b> En cliente = Arribo hasta Descargado, o hasta la hora del reporte si sigue sin descargar ("en curso"). Horas a cobrar = horas desde el arribo (o desde la cita, si llegó antes) − ${p.horasLibresDesc}. Estadía = ${pesos(p.estadiaDia)} por cada 24 h o fracción (día completo). Tránsito y puntualidad son informativos. <b>Total = Patio + Estadía.</b>${vista ? "" : ' <span style="color:var(--wa)">Este pegado es el formato anterior: para ver tránsito y destino pega la <b>Vista general</b> de Adrematasa.</span>'}</div>
       <div class="ac-kpis">
         <div class="ac-k"><b>${porEtapa("patio").length}</b><span>En patio</span></div>
         <div class="ac-k"><b>${porEtapa("transito").length}</b><span>En tránsito</span></div>
         <div class="ac-k"><b>${porEtapa("cliente").length}</b><span>En cliente</span></div>
-        <div class="ac-k"><b>${filas.reduce((s, x) => s + x.c.dias, 0)}</b><span>Días de demora</span></div>
+        <div class="ac-k"><b>${filas.reduce((s, x) => s + x.c.dias, 0)} · ${filas.reduce((s, x) => s + x.c.diasC, 0)}</b><span>Días patio · días destino</span></div>
+        <div class="ac-k"><b>${pesos(tot(filas, "total"))}</b><span>Patio (demoras + diésel)</span></div>
+        <div class="ac-k"><b>${pesos(tot(filas, "estadia"))}</b><span>Estadía en destino</span></div>
         <div class="ac-k w"><b>${grupos.revisadas.length}</b><span>Revisadas sin factura · ${pesos(tot(grupos.revisadas))}</span></div>
-        <div class="ac-k"><b>${pesos(tot(filas))}</b><span>Total calculado</span></div>
+        <div class="ac-k"><b>${pesos(tot(filas))}</b><span>Total (patio + destino)</span></div>
       </div>
       <div class="ac-card ${est.fullDem ? "full" : ""}" data-card-dem>
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Mes</span><select class="ac-btn" data-mes-dem><option value="">Todos los meses</option>${meses.map((m) => `<option value="${m}" ${m === est.mesDem ? "selected" : ""}>${mesTxt(m)}</option>`).join("")}</select>
@@ -666,7 +690,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         ${est.fullDem ? `<button class="ac-btn xls" data-xls ${est.demoras.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${est.demoras.filter(paraExcel).length})</button>` : ""}
         <button class="ac-btn ac-full-btn" data-full>${est.fullDem ? "✕ Cerrar pantalla completa" : "⤢ Pantalla completa"}</button></div>
       <div class="ac-scroll"><table class="ac-dem">
-        <tr class="grp"><th colspan="7"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="4" class="dst">Destino · informativo</th><th colspan="2"></th></tr>
+        <tr class="grp"><th colspan="7"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
         <tr>${COLS_DEM.map(([id, t, n, cl]) => `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr>
         ${ver.map(({ r, c, k, d }) => `<tr class="${paraExcel(r) ? "xl" : ""}" data-clave="${esc(r.clave)}">
           <td><input class="ac-in" data-cap="factura" value="${esc(k.factura)}" placeholder="Capturar…"></td>
@@ -685,9 +709,12 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td class="d" title="${esc(r.arribo)}">${r.arribo ? esc(corta(r.arribo)) : "—"}</td>
           <td class="d">${pu(d.puntualidad)}</td>
           <td class="n d">${d.enCliente == null ? "—" : d.clienteCurso ? `<span class="ac-en">${d.enCliente} h · sin descargar</span>` : `${d.enCliente} h`}</td>
+          <td class="n d">${d.enCliente == null ? "—" : `${d.desdeCita ? `<span class="des" title="Llegó antes de la cita: las horas libres corren desde la cita">desde la cita · ${d.enClienteCobro} h</span>` : ""}<b>${c.exC}</b>`}</td>
+          <td class="n d">${c.diasC ? `<span class="des">${c.diasC} × ${pesos(p.estadiaDia)}${d.clienteCurso ? " · en curso" : ""}</span>${pesos(c.estadia)}` : "—"}</td>
+          <td class="n"><b>${c.totalGen ? pesos(c.totalGen) : "—"}</b></td>
           <td><select class="ac-sel ${k.estatus === ESTATUS_DEMORA[1] ? "re" : ""}" data-cap="estatus">${ESTATUS_DEMORA.map((e) => `<option ${e === k.estatus ? "selected" : ""}>${e}</option>`).join("")}</select></td>
           <td><input class="ac-in obs" data-cap="obs" value="${esc(k.obs)}" placeholder="Escribir…"></td></tr>`).join("")}
-        <tr><td colspan="14"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="6"></td></tr>
+        <tr><td colspan="14"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr>
       </table></div></div>`;
   }
   function cargarExcelJS() {
@@ -703,7 +730,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   const fechaExcel = (t) => { const ms = msTexto(t); if (ms == null) return null; const d = new Date(ms); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes())); };
   async function descargarExcel(boton) {
     const p = est.paramDem;
-    const filas = ordenarDem(est.demoras.filter(paraExcel).map((r) => ({ r, c: calcularDemora(r, p), k: capDe(r), d: destinoDemora(r, est.meta.demoras && est.meta.demoras.importadoMs) })));
+    const filas = ordenarDem(est.demoras.filter(paraExcel).map(filaDem));
     if (!filas.length) return;
     const t = boton.textContent; boton.textContent = "Generando…"; boton.disabled = true;
     try {
@@ -712,8 +739,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       const wb = new ExcelJS.Workbook(); wb.creator = "ADREMATASA Interno";
       const ws = wb.addWorksheet("Demoras LW", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
         pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 1 } });
-      const enc = ["No. factura", "Remolque", "Línea", "Cliente", "Destino", "Unidad", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total", "Estatus", "Observaciones"];
-      ws.columns = [13, 10, 8, 15, 26, 8, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 19, 30].map((w) => ({ width: w }));
+      const enc = ["No. factura", "Remolque", "Línea", "Cliente", "Destino", "Unidad", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total patio", "Horas en cliente", "Días estadía", "Estadía destino", "Total", "Estatus", "Observaciones"];
+      const NC = enc.length; // 22
+      ws.columns = [13, 10, 8, 15, 26, 8, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 10, 9, 14, 15, 19, 30].map((w) => ({ width: w }));
       const h = new Date();
       ws.mergeCells("A1:I1"); ws.getCell("A1").value = "Demoras Lamb Weston";
       ws.getCell("A1").font = { size: 16, bold: true, color: { argb: CAFE } };
@@ -723,7 +751,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       ws.getRow(1).height = 26; ws.getRow(3).height = 6;
       try {
         const logo = wb.addImage({ base64: LOGO_ALANIS.datos, extension: "jpeg" });
-        ws.addImage(logo, { tl: { col: 15.2, row: 0.1 }, ext: { width: 150, height: 44 } });
+        ws.addImage(logo, { tl: { col: 19.2, row: 0.1 }, ext: { width: 150, height: 44 } });
       } catch (e) { console.warn("Excel: sin logo", e); }
       const hr = ws.getRow(4); hr.values = enc; hr.height = 30;
       hr.eachCell((c) => {
@@ -732,16 +760,17 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
         c.border = { bottom: { style: "medium", color: { argb: ORO } } };
       });
-      const CENTRO = [1, 2, 3, 6, 7, 10, 11, 12], DER = [13, 14, 15, 16], PESOS = [13, 15, 16];
-      filas.forEach(({ r, c, k }, i) => {
+      const CENTRO = [1, 2, 3, 6, 7, 10, 11, 12, 17, 18], DER = [13, 14, 15, 16, 19, 20], PESOS = [13, 15, 16, 19, 20];
+      filas.forEach(({ r, c, k, d }, i) => {
         const fila = ws.getRow(5 + i);
         fila.values = [k.factura || "", r.remolque, r.linea, r.cliente, r.destino, r.unidad, fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
-          r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", r.horas ?? "", c.ex, c.dias, c.demoras, +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2), k.estatus, k.obs || ""];
+          r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", r.horas ?? "", c.ex, c.dias, c.demoras, +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2),
+          d.enCliente ?? "", c.diasC, +c.estadia.toFixed(2), +c.totalGen.toFixed(2), k.estatus, k.obs || ""];
         fila.height = 20;
-        for (let col = 1; col <= 18; col++) {
+        for (let col = 1; col <= NC; col++) {
           const cel = fila.getCell(col);
           cel.font = { size: 10, color: { argb: CAFE } };
-          cel.alignment = { vertical: "middle", horizontal: CENTRO.includes(col) ? "center" : DER.includes(col) ? "right" : "left", indent: col >= 17 ? 1 : 0 };
+          cel.alignment = { vertical: "middle", horizontal: CENTRO.includes(col) ? "center" : DER.includes(col) ? "right" : "left", indent: col >= 21 ? 1 : 0 };
           if (i % 2 === 1) cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: CREMA } };
           cel.border = { bottom: { style: "thin", color: { argb: LIN } } };
           if (PESOS.includes(col)) cel.numFmt = '"$"#,##0.00';
@@ -749,17 +778,18 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           if (col === 8 || col === 9) cel.numFmt = "dd/mm/yyyy hh:mm";
           if (col === 7) cel.numFmt = /\d:\d/.test(r.cita || "") ? "dd/mm/yyyy hh:mm" : "dd/mm/yyyy";
           if (col === 9 && !r.salida) cel.font = { size: 10, italic: true, color: { argb: GRIS } };
-          if (col === 16) cel.font = { size: 10, bold: true, color: { argb: CAFE } };
-          if (col === 17 && k.estatus === ESTATUS_DEMORA[1]) cel.font = { size: 10, bold: true, color: { argb: "FFB26A00" } };
+          if (col === 20) cel.font = { size: 10, bold: true, color: { argb: CAFE } };
+          if (col === 21 && k.estatus === ESTATUS_DEMORA[1]) cel.font = { size: 10, bold: true, color: { argb: "FFB26A00" } };
         }
       });
       const ini = 5, fin = 4 + filas.length, tr = ws.getRow(fin + 1), L = (n) => String.fromCharCode(64 + n);
       tr.getCell(1).value = "TOTAL"; tr.height = 22;
-      [11, 12, 13, 14, 15, 16].forEach((col) => {
-        const v = filas.reduce((s2, x) => s2 + [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, x.c.ex, x.c.dias, x.c.demoras, x.c.litros, x.c.diesel, x.c.total][col], 0);
+      const SUMAS = { 11: "ex", 12: "dias", 13: "demoras", 14: "litros", 15: "diesel", 16: "total", 18: "diasC", 19: "estadia", 20: "totalGen" };
+      Object.entries(SUMAS).forEach(([cs, key]) => {
+        const col = +cs, v = filas.reduce((s2, x) => s2 + x.c[key], 0);
         tr.getCell(col).value = { formula: `SUM(${L(col)}${ini}:${L(col)}${fin})`, result: +v.toFixed(2) };
       });
-      for (let col = 1; col <= 18; col++) {
+      for (let col = 1; col <= NC; col++) {
         const cel = tr.getCell(col);
         cel.font = { bold: true, size: 10.5, color: { argb: CAFE } };
         cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TOT } };
@@ -768,7 +798,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         if (PESOS.includes(col)) cel.numFmt = '"$"#,##0.00';
         if (col === 14) cel.numFmt = '#,##0.0 "L"';
       }
-      ws.autoFilter = { from: "A4", to: `R${fin}` };
+      ws.autoFilter = { from: "A4", to: `${L(NC)}${fin}` };
       const buf = await wb.xlsx.writeBuffer();
       const url = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
       const a = document.createElement("a"); a.href = url; a.download = `Demoras_LW_${h.getFullYear()}-${dd(h.getMonth() + 1)}-${dd(h.getDate())}.xlsx`;
