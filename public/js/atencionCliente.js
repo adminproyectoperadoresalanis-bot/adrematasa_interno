@@ -52,6 +52,9 @@
 //      Si llegó ANTES de la cita, las horas libres corren desde la cita
 //      (decisión de Ivan, 2026-12-11): base = lo que pase después, arribo o cita.
 //      Al pasar el mouse (o tocar) una fila, se ilumina completa (2026-12-11).
+//      Clic en una fila la deja MARCADA como guía (una a la vez, solo en esta
+//      pantalla, no se guarda). Clic otra vez o Esc la quita; capturar en una
+//      fila la marca. Sobrevive a ordenar, filtrar y pantalla completa.
 // Se agrupa por "Cliente 2" (quien paga). Tránsito y En cliente no traen esa
 // columna: se toma del despacho (catálogo cliente → cliente 2 que se va
 // acumulando en atencion_cliente/clientes); si no aparece, se usa "Cliente".
@@ -408,6 +411,10 @@ function inyectarEstilos() {
 .ac .ac-dem tr[data-clave] td{transition:background-color .15s ease,box-shadow .15s ease}
 .ac .ac-dem tr[data-clave]:hover td,.ac .ac-dem tr[data-clave]:focus-within td{background:#f6ecd9}
 .ac .ac-dem tr[data-clave]:hover td:first-child,.ac .ac-dem tr[data-clave]:focus-within td:first-child{box-shadow:inset 3px 0 0 var(--oro)}
+.ac .ac-dem tr[data-clave]{cursor:pointer}
+.ac .ac-dem tr[data-clave].marca td{background:#f0dcb4;box-shadow:inset 0 2px 0 var(--oro),inset 0 -2px 0 var(--oro)}
+.ac .ac-dem tr[data-clave].marca td:first-child{box-shadow:inset 4px 0 0 var(--oro),inset 0 2px 0 var(--oro),inset 0 -2px 0 var(--oro)}
+.ac .ac-dem tr[data-clave].marca td:last-child{box-shadow:inset -2px 0 0 var(--oro),inset 0 2px 0 var(--oro),inset 0 -2px 0 var(--oro)}
 .ac-par-sep{width:1px;align-self:stretch;background:var(--b);margin:0 4px}
 .ac-dos{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:899px){.ac-dos{grid-template-columns:1fr}}
 .ac tr.xl td{background:#f2f8f3}.ac td .des{display:block;color:var(--g);font-size:.7rem}
@@ -433,7 +440,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     tab: "resumen", textos: {}, meta: {}, mapaClientes: {}, paradas: {},
     despacho: [], transito: [], cliente: [],
     filtroDesp: null, clienteDesp: null, clienteTr: "", clienteRes: null,
-    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", etapaDem: "todas", mesDem: "", viajes: {}, ignoradosDem: 0, antesDem: 0, ordenDem: { col: "", dir: 1 }, fullDem: false
+    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", etapaDem: "todas", mesDem: "", filaMarcada: "", viajes: {}, ignoradosDem: 0, antesDem: 0, ordenDem: { col: "", dir: 1 }, fullDem: false
   };
   contenedor.innerHTML = `<div class="ac"><h2>Atención al Cliente</h2>
     <div class="ac-tabs">
@@ -696,7 +703,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div class="ac-scroll"><table class="ac-dem">
         <tr class="grp"><th colspan="7"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
         <tr>${COLS_DEM.map(([id, t, n, cl]) => `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr>
-        ${ver.map(({ r, c, k, d }) => `<tr class="${paraExcel(r) ? "xl" : ""}" data-clave="${esc(r.clave)}">
+        ${ver.map(({ r, c, k, d }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
           <td><input class="ac-in" data-cap="factura" value="${esc(k.factura)}" placeholder="Capturar…"></td>
           <td><button class="ac-sw ${k.revisado ? "on" : ""}" data-sw aria-label="Revisado"><i></i></button></td>
           <td>${r.talon ? esc(r.talon) : '<span class="ac-sub">—</span>'}</td>
@@ -827,8 +834,16 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     }));
     const fb = cuerpo.querySelector("[data-full]");
     if (fb) fb.addEventListener("click", () => { est.fullDem = !est.fullDem; pintar(); });
+    const marcar = (clave) => {
+      est.filaMarcada = clave;
+      cuerpo.querySelectorAll("tr[data-clave]").forEach((t) => t.classList.toggle("marca", t.dataset.clave === clave));
+    };
     cuerpo.querySelectorAll("tr[data-clave]").forEach((tr) => {
       const clave = tr.dataset.clave;
+      tr.addEventListener("click", (ev) => {
+        const enCampo = ev.target.closest("input,select,button,textarea");
+        marcar(enCampo || est.filaMarcada !== clave ? clave : "");
+      });
       tr.querySelectorAll("[data-cap]").forEach((el) => el.addEventListener("change", () => {
         guardarCaptura(clave, { [el.dataset.cap]: el.value.trim() }).then(() => { if (el.dataset.cap !== "obs") pintar(); });
       }));
@@ -1088,7 +1103,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   }
 
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && est.fullDem && document.body.contains(raiz)) { est.fullDem = false; pintar(); }
+    if (ev.key !== "Escape" || !document.body.contains(raiz)) return;
+    if (est.fullDem) { est.fullDem = false; pintar(); }
+    else if (est.filaMarcada && !/INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) { est.filaMarcada = ""; cuerpo.querySelectorAll("tr.marca").forEach((t) => t.classList.remove("marca")); }
   });
   cargar();
 }
