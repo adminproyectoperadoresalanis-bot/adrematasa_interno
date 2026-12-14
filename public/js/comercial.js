@@ -708,10 +708,10 @@ export async function generarPdf(cot, cliente, ajustes, firma, opciones = {}) {
         if (c.aduanaNombre) { pdf.setFontSize(7.5); pdf.setTextColor(...GRIS); pdf.text(c.aduanaNombre, cols[3].x, y + 3.8); pdf.setTextColor(40, 34, 28); pdf.setFontSize(9.2); }
       } else pdf.text("—", cols[3].x, y);
       pdf.setFont("helvetica", "bold");
-      pdf.text(`${dinero(totalViaje(r, cot.tipoServicio), cot.moneda)} ${cot.moneda}`, cols[4].x, y, { align: "right" });
+      pdf.text(`${dinero(totalViaje(r, cot.tipoServicio))} ${cot.moneda}`, cols[4].x, y, { align: "right" });
     } else {
       pdf.setFont("helvetica", "bold");
-      pdf.text(`${dinero(num(r.importe), cot.moneda)} ${cot.moneda}`, cols[2].x, y, { align: "right" });
+      pdf.text(`${dinero(num(r.importe))} ${cot.moneda}`, cols[2].x, y, { align: "right" });
     }
     pdf.setFont("helvetica", "normal");
     if (nueva) { pdf.setFontSize(7.5); pdf.setTextColor(...GRIS); pdf.text(`Ruta agregada el ${fecha(r.agregadaMs)}`, cols[0].x, y + Math.max(o.length, d.length) * 4.4); pdf.setTextColor(40, 34, 28); }
@@ -740,10 +740,12 @@ export async function generarPdf(cot, cliente, ajustes, firma, opciones = {}) {
   condiciones.push(cot.vencimientoMs ? `Vigencia: ${textoVigencia(cot.vigenciaDias)} (hasta el ${fechaLarga(cot.vencimientoMs)}).` : "Vigencia: único evento (tarifa válida para un solo servicio).");
   // Solo si ninguna condición ya dice la moneda (las de antes del catálogo).
   if (cot.moneda === "USD" && !marcadas.some(c => c.texto.includes(MARCA_MONEDA))) condiciones.push("Importes en dólares americanos (USD).");
-  if (y + 10 + condiciones.length * 5 > 250) { pdf.addPage(); y = 20; }
-  pdf.setFont("helvetica", "bold"); pdf.setFontSize(9.5); pdf.setTextColor(...CAFE); pdf.text("Condiciones", X0, y); y += 5.5;
-  pdf.setFont("helvetica", "normal"); pdf.setFontSize(9); pdf.setTextColor(40, 34, 28);
-  condiciones.forEach(t => pdf.splitTextToSize("•  " + t, X1 - X0 - 4).forEach((l, i) => { pdf.text(i ? "   " + l : l, X0 + 1, y); y += 4.6; }));
+  // 2026-12-14: condiciones en letra chica (7.5 pt, gris) para que no ocupen más que la cotización.
+  if (y + 10 + condiciones.length * 4 > 250) { pdf.addPage(); y = 20; }
+  pdf.setFont("helvetica", "bold"); pdf.setFontSize(8.5); pdf.setTextColor(...CAFE); pdf.text("Condiciones", X0, y); y += 4.6;
+  pdf.setFont("helvetica", "normal"); pdf.setFontSize(7.5); pdf.setTextColor(...GRIS);
+  condiciones.forEach(t => pdf.splitTextToSize("•  " + t, X1 - X0 - 4).forEach((l, i) => { pdf.text(i ? "   " + l : l, X0 + 1, y); y += 3.5; }));
+  pdf.setFontSize(9); pdf.setTextColor(40, 34, 28);
   // Firma
   if (y + 30 > 262) { pdf.addPage(); y = 20; }
   y += 8;
