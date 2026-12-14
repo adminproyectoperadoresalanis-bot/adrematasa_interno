@@ -100,6 +100,15 @@ import { abrirCargaFactura, esDuenoRentabilidad, servicioProbable } from "./come
 // 2026-11-03: "Copiar resumen" en líneas (ruta · km/tramo/vía · servicio y carga ·
 // sugerida · mínima · propuesta · cruce), sin ", México", con negritas para
 // WhatsApp (*…*) y para Outlook/Teams (HTML).
+// 2026-12-14: importe EDITABLE dentro de la condición (demoras y movimiento
+// local). En una cotización en USD, las demoras configuradas en MXN se pasan a
+// USD con el TC de la cotización: "Demoras en patio: 24 h libres; después
+// $ [236.84] USD por día o fracción." Solo el importe se edita; si se escribe a
+// mano (montoManual) ya no lo cambia el TC (↺ lo regresa al calculado).
+// MOVIMIENTO LOCAL en Configuración (com_config/ajustes.movimientoLocal =
+// { monto, moneda }); va donde la condición del catálogo diga [movimiento local],
+// convertido a la moneda de la cotización con su TC y también editable.
+// Cada condición con importe guarda { monto, monedaMonto, montoManual } en condicionesSel.
 // ============================================================================
 
 const COL_CLI = "com_clientes";
@@ -187,16 +196,71 @@ function demorasDe(aj) {
   const g = Array.isArray(aj.demoras) ? aj.demoras : [];
   return DEMORAS_BASE.map(b => { const x = g.find(d => d && d.id === b.id) || {}; return { ...b, ...x, lugar: b.lugar, frase: b.frase }; });
 }
-const textoDemora = (d) => {
-  const cargo = d.moneda === "USD" ? `${dinero(Number(d.cargo), "USD")}` : `${dinero(Number(d.cargo))} MXN`;
-  return `Demoras ${d.frase}: ${miles(d.libre)} h libres; después ${cargo} por ${d.por === "hora" ? "hora" : "día o fracción"}.`;
+// 2026-12-14: el importe va como "$1,234.56 MXN" / "$236.84 USD" (texto · importe · moneda · texto).
+const r2m = (n) => Math.round(n * 100) / 100;
+const fmtMonto = (n) => n == null || !isFinite(n) ? "—" : Number(n).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const montoTxt = (n, mon) => `$${fmtMonto(n)} ${mon === "USD" ? "USD" : "MXN"}`;
+// Importe de la moneda de Configuración a la de la cotización (null si falta el TC).
+function convertirMonto(monto, de, a, tc) {
+  if (monto == null) return null;
+  if (de === a) return monto;
+  if (!(tc > 0)) return null;
+  return r2m(a === "USD" ? monto / tc : monto * tc);
+}
+// Lo que va antes y después del importe en la condición de una demora.
+const partesDemora = (d) => [`Demoras ${d.frase}: ${miles(d.libre)} h libres; después $`, ` por ${d.por === "hora" ? "hora" : "día o fracción"}.`];
+const textoDemora = (d, moneda = d.moneda, monto = Number(d.cargo)) => {
+  const [a, b] = partesDemora(d);
+  return `${a}${fmtMonto(monto)} ${moneda === "USD" ? "USD" : "MXN"}${b}`;
 };
+const demoraDeCond = (c, ajustes) => {
+  const ds = demorasDe(ajustes);
+  return ds.find(x => x.id === c.id) || ds.find(x => String(c.texto).startsWith(`Demoras ${x.frase}:`)) || null;
+};
+// Movimiento local (2026-12-14): { monto, moneda } en Configuración; [movimiento local] en la condición.
+const MARCA_MOVLOCAL = "[movimiento local]";
+const movLocalDe = (aj) => ({ monto: 0, moneda: "MXN", ...((aj && aj.movimientoLocal) || {}) });
+const tieneMovLocal = (c) => String((c && c.texto) || "").includes(MARCA_MOVLOCAL);
+// Texto final de una condición en la moneda de la cotización ([moneda] y [movimiento local]).
+function textoCondicion(c, moneda, ajustes) {
+  let t = conMoneda(c.texto, moneda);
+  if (t.includes(MARCA_MOVLOCAL)) {
+    const ml = movLocalDe(ajustes);
+    const conMonto = c.monto != null && c.monedaMonto;
+    t = t.split(MARCA_MOVLOCAL).join(montoTxt(conMonto ? c.monto : num(ml.monto), conMonto ? c.monedaMonto : ml.moneda));
+  }
+  return t;
+}
+// Calcula el importe de cada demora y del movimiento local en la moneda de la
+// cotización en edición. Respeta los escritos a mano mientras no cambie la moneda.
+function recalcularMontos(e, ajustes) {
+  const tc = e.moneda === "USD" ? num(e.tipoCambio) : num(ajustes.tipoCambio);
+  const ml = movLocalDe(ajustes);
+  (e.condiciones || []).forEach(c => {
+    let d = null, base, deMon, aMon;
+    if (c.tipo === "demora") {
+      d = demoraDeCond(c, ajustes);
+      if (!d) return;
+      base = num(d.cargo); deMon = d.moneda; aMon = e.moneda === "USD" ? "USD" : d.moneda; // en MXN se queda como en Configuración
+    } else if (tieneMovLocal(c)) {
+      base = num(ml.monto); deMon = ml.moneda; aMon = e.moneda === "USD" ? "USD" : "MXN";
+    } else return;
+    if (!c.montoManual || c.monedaMonto !== aMon || c.monto == null) {
+      const v = convertirMonto(base, deMon, aMon, tc);
+      if (v == null) return; // sin TC todavía: se queda como estaba
+      c.monto = v; c.montoManual = false;
+    }
+    c.monedaMonto = aMon;
+    if (d) { c.id = d.id; c.texto = textoDemora(d, aMon, c.monto); }
+  });
+}
 // Demoras de Configuración como condiciones. previas: las que ya tenía la cotización
 // (se respeta si estaban apagadas; se reconocen por id o por el inicio del texto).
 function demorasComoCondiciones(ajustes, previas = []) {
   return demorasDe(ajustes).map(d => {
     const antes = previas.find(x => x.tipo === "demora" && (x.id === d.id || String(x.texto).startsWith(`Demoras ${d.frase}:`)));
-    return { id: d.id, texto: textoDemora(d), tipo: "demora", on: antes ? antes.on !== false : true };
+    return { id: d.id, texto: textoDemora(d), tipo: "demora", on: antes ? antes.on !== false : true,
+      ...(antes && antes.montoManual ? { monto: antes.monto, monedaMonto: antes.monedaMonto, montoManual: true } : {}) };
   });
 }
 // En borrador: catálogo y propias como estaban; demoras al día con Configuración.
@@ -460,6 +524,8 @@ function inyectarEstilos() {
     .co-cf { display:flex; align-items:center; gap:12px; padding:8px 14px; border-top:1px solid #f0ece6; font-size:13px; line-height:1.4; }
     .co-cf-t { flex:1; } .co-cf.off .co-cf-t, .co-dem tr.off td { color:#a69c90; }
     .co-cf input[type=text] { flex:1; min-width:0; width:auto; padding:6px 9px; font-size:13px; }
+    .co-cf input.co-monto { display:inline-block; width:96px; padding:3px 6px; margin:0 3px; font-size:13px; text-align:right; vertical-align:baseline; }
+    .co-monto-re { font-size:14px; padding:0 2px; }
     .co-dem { width:100%; border-collapse:collapse; font-size:13px; }
     .co-dem th, .co-dem td { padding:7px 14px; border-top:1px solid #f0ece6; text-align:left; background:#fff; }
     .co-dem th { font-size:10.5px; color:#6b5f52; text-transform:uppercase; font-weight:700; }
@@ -544,7 +610,7 @@ function inyectarEstilos() {
       .co-ti select { flex:1 1 calc(50% - 4px); min-width:0; font-size:16px; padding:9px 10px; }
       .co-rutas select { font-size:16px; padding:9px 10px; }
       .co-rutas .co-c-km, .co-rutas .co-c-im, .co-rutas .co-c-cr { min-width:0; width:auto; max-width:none; }
-      .co-cf input[type=text] { font-size:16px; }
+      .co-cf input[type=text], .co-cf input.co-monto { font-size:16px; }
       .ca-g2 { grid-template-columns:1fr; } .ca-g4 { grid-template-columns:1fr 1fr; }
       .ca input { font-size:16px; } .ca-res th, .ca-res td { padding:8px 6px; font-size:12.5px; }
       .ca-pill { font-size:10.5px; padding:1px 6px; } .ca-res th.n, .ca-res td.n { white-space:normal; } .ca-big { font-size:15px; }
@@ -668,7 +734,7 @@ export async function generarPdf(cot, cliente, ajustes, firma, opciones = {}) {
   // Condiciones
   y += 4;
   const marcadas = condicionesDeCot(cot, ajustes).filter(c => c.on);
-  const condiciones = marcadas.map(c => conMoneda(c.texto, cot.moneda));
+  const condiciones = marcadas.map(c => textoCondicion(c, cot.moneda, ajustes));
   const tCruces = textosCruce(cot);
   if (tCruces.length) condiciones.splice(marcadas.filter(c => c.tipo === "cat").length, 0, ...tCruces); // después del catálogo
   condiciones.push(cot.vencimientoMs ? `Vigencia: ${textoVigencia(cot.vigenciaDias)} (hasta el ${fechaLarga(cot.vencimientoMs)}).` : "Vigencia: único evento (tarifa válida para un solo servicio).");
@@ -1798,6 +1864,7 @@ export function iniciarComercial(contenedor, datosUsuario, uid, correo) {
         editor.condiciones = refrescarDemoras(editor.condiciones, ajustes);
         const r = completarConCatalogo(editor.condiciones, ajustes);
         editor.condiciones = r.conds; editor._nuevasCat = r.nuevas;
+        recalcularMontos(editor, ajustes);
       }
     } else {
       editor = {
@@ -1806,6 +1873,7 @@ export function iniciarComercial(contenedor, datosUsuario, uid, correo) {
         rutas: [], condiciones: condicionesNuevas(ajustes),
         cruceSi: "no", cruceAduana: CRUCES_BASE[0].id, tiposPorRuta: true,
       };
+      recalcularMontos(editor, ajustes);
       editor.rutas.push(rutaVacia());
     }
     render();
@@ -1874,6 +1942,7 @@ export function iniciarComercial(contenedor, datosUsuario, uid, correo) {
         tipoCarga: cargaDe(r, c), tipoServicio: servicioDe(r, c),
         aduana: c.tiposPorRuta ? ((r.aduanaCruce && r.aduanaCruce.id) || "") : (conCruce(c.tipoServicio) && cruceEditor(c).cruceSi === "si" ? cruceEditor(c).cruceAduana : "") })),
     });
+    recalcularMontos(editor, ajustes);
     avisar(`Copia de ${c.folio}: revisa y guarda para darle folio nuevo.`);
     render();
   }
@@ -1923,7 +1992,7 @@ export function iniciarComercial(contenedor, datosUsuario, uid, correo) {
     const cotVista = bloqueada ? (original || {}) : cotDelEditor(e);
     const tCruces = textosCruce(cotVista);
     if (bloqueada) {
-      const on = cs.filter(c => c.on).map(c => conMoneda(c.texto, e.moneda));
+      const on = cs.filter(c => c.on).map(c => textoCondicion(c, e.moneda, ajustes));
       if (tCruces.length) on.splice(cs.filter(c => c.on && c.tipo === "cat").length, 0, ...tCruces);
       return `<div class="co-conds-ro">${on.length ? on.map(t => `<div>• ${esc(t)}</div>`).join("") : `<p class="nota">Sin condiciones.</p>`}
         <p class="nota" style="margin:8px 0 0;">Ya enviada: las condiciones no cambian.${(() => { const n = original ? faltantesDelCatalogo(original, ajustes) : 0; return n ? ` <b>Hay ${n} condici${n === 1 ? "ón nueva" : "ones nuevas"} en el catálogo</b>; para incluirla${n === 1 ? "" : "s"} usa "Duplicar".` : ` Para cambiarlas, usa "Duplicar".`; })()}</p></div>`;
@@ -1937,12 +2006,27 @@ export function iniciarComercial(contenedor, datosUsuario, uid, correo) {
     const cuenta = (xs) => `${xs.filter(([c]) => c.on).length} de ${xs.length}`;
     const incluye = incluyeCruceCot(cotVista);
     const cat = de("cat"), dem = de("demora").filter(([c]) => demoraAplica(c, incluye)), pro = de("propia");
+    // 2026-12-14: importe editable entre el texto y la moneda.
+    const campoMonto = (c, k) => `<input type="number" class="co-monto" data-monto="${k}" step="0.01" min="0" value="${c.monto == null ? "" : esc(c.monto)}" title="${c.montoManual ? "Escrito a mano" : "Calculado"}${c.monedaMonto === "USD" && e.moneda === "USD" ? " con el TC de la cotización" : ""}">`;
+    const reiniciar = (c, k) => c.montoManual ? ` <button type="button" class="co-link co-monto-re" data-monto-re="${k}" title="Volver al importe calculado">↺</button>` : "";
+    const textoCat = (c, k) => {
+      const t = conMoneda(c.texto, e.moneda);
+      if (!t.includes(MARCA_MOVLOCAL) || c.monto == null || !c.monedaMonto) return esc(textoCondicion(c, e.moneda, ajustes));
+      const [pre, ...resto] = t.split(MARCA_MOVLOCAL);
+      return `${esc(pre)}$${campoMonto(c, k)} ${c.monedaMonto}${esc(resto.join(montoTxt(c.monto, c.monedaMonto)))}${reiniciar(c, k)}`;
+    };
+    const textoDem = (c, k) => {
+      const d = demoraDeCond(c, ajustes);
+      if (!d || c.monto == null || !c.monedaMonto) return esc(c.texto);
+      const [a, b] = partesDemora(d);
+      return `${esc(a)}${campoMonto(c, k)} ${c.monedaMonto}${esc(b)}${reiniciar(c, k)}`;
+    };
     let html = grupo("cat", "Generales", cuenta(cat),
-      cat.map(([c, k]) => `<div class="co-cf${c.on ? "" : " off"}"${c._nueva ? ' style="background:#FFFBEA;"' : ""}><span class="co-cf-t">${c._nueva ? '<span style="font-size:10px;font-weight:800;padding:2px 7px;border-radius:9px;background:#FBE3A8;color:#7a3e06;margin-right:6px;vertical-align:1px;">NUEVA</span>' : ""}${esc(conMoneda(c.texto, e.moneda))}</span>${sw(c, k)}</div>`).join(""));
+      cat.map(([c, k]) => `<div class="co-cf${c.on ? "" : " off"}"${c._nueva ? ' style="background:#FFFBEA;"' : ""}><span class="co-cf-t">${c._nueva ? '<span style="font-size:10px;font-weight:800;padding:2px 7px;border-radius:9px;background:#FBE3A8;color:#7a3e06;margin-right:6px;vertical-align:1px;">NUEVA</span>' : ""}${textoCat(c, k)}</span>${sw(c, k)}</div>`).join(""));
     if (tCruces.length) html += grupo("cruce", "Cruce", `<span class="co-auto">AUTOMÁTICA</span>`,
       tCruces.map(x => `<div class="co-cf"><span class="co-cf-t">${esc(x)}</span></div>`).join(""));
     if (dem.length) html += grupo("demora", "Demoras", cuenta(dem),
-      dem.map(([c, k]) => `<div class="co-cf${c.on ? "" : " off"}"><span class="co-cf-t">${esc(c.texto)}</span>${sw(c, k)}</div>`).join(""));
+      dem.map(([c, k]) => `<div class="co-cf${c.on ? "" : " off"}"><span class="co-cf-t">${textoDem(c, k)}</span>${sw(c, k)}</div>`).join(""));
     html += grupo("propia", "Solo para esta cotización", String(pro.length),
       pro.map(([c, k]) => `<div class="co-cf${c.on ? "" : " off"}"><input type="text" data-cond-txt="${k}" value="${esc(c.texto)}" placeholder="Escribe la condición…">${sw(c, k)}<button type="button" class="co-x" data-cond-x="${k}" title="Quitar">✕</button></div>`).join("")
       + `<div class="co-cf"><button type="button" class="co-link" id="co-cond-mas" style="font-size:13px;">+ Agregar condición</button></div>`);
@@ -2060,12 +2144,18 @@ export function iniciarComercial(contenedor, datosUsuario, uid, correo) {
         r[c] = e[c];
         if (c === "tipoServicio" && !conCruce(r.tipoServicio)) r.aduana = "";
       });
+      if (c === "moneda" && e.moneda === "USD" && !(num(e.tipoCambio) > 1)) e.tipoCambio = ajustes.tipoCambio; // borrador guardado en MXN trae TC 1
       if (c === "tipoServicio" || c === "moneda") e.rutas.forEach(r => { if (r.importeAuto) { r.importe = ""; autoImporte(r); } });
+      if (c === "moneda" && !bloqueada) recalcularMontos(e, ajustes);
       renderEditor();
     }));
     const tc = $("#co-e-tc"); if (tc) tc.addEventListener("input", () => {
       e.tipoCambio = num(tc.value);
       e.rutas.forEach((r, i) => { if (r.importeAuto) { r.importe = ""; autoImporte(r); const imp = $(`tr[data-i="${i}"] [data-r="importe"]`); if (imp && !imp.disabled) imp.value = r.importe; } });
+      if (!bloqueada) {
+        recalcularMontos(e, ajustes);
+        $("#co-cuerpo").querySelectorAll("[data-monto]").forEach(inp => { const c = e.condiciones[Number(inp.dataset.monto)]; if (c && !c.montoManual && c.monto != null) inp.value = c.monto; });
+      }
       pintarIngresos();
     });
     // Carga / servicio / cruce de una ruta (2026-11-27).
@@ -2118,6 +2208,15 @@ export function iniciarComercial(contenedor, datosUsuario, uid, correo) {
     }));
     $("#co-cuerpo").querySelectorAll("[data-pleg]").forEach(h => h.addEventListener("click", () => { leerFormulario(); e._pleg[h.dataset.pleg] = !e._pleg[h.dataset.pleg]; renderEditor(); }));
     $("#co-cuerpo").querySelectorAll("[data-cond-txt]").forEach(inp => inp.addEventListener("input", () => { e.condiciones[Number(inp.dataset.condTxt)].texto = inp.value; }));
+    $("#co-cuerpo").querySelectorAll("[data-monto]").forEach(inp => inp.addEventListener("input", () => {
+      const c = e.condiciones[Number(inp.dataset.monto)];
+      c.monto = num(inp.value); c.montoManual = true;
+      const d = c.tipo === "demora" ? demoraDeCond(c, ajustes) : null;
+      if (d && c.monto != null) c.texto = textoDemora(d, c.monedaMonto, c.monto);
+    }));
+    $("#co-cuerpo").querySelectorAll("[data-monto-re]").forEach(b => b.addEventListener("click", () => {
+      leerFormulario(); e.condiciones[Number(b.dataset.montoRe)].montoManual = false; recalcularMontos(e, ajustes); renderEditor();
+    }));
     $("#co-cuerpo").querySelectorAll("[data-cond-x]").forEach(b => b.addEventListener("click", () => { leerFormulario(); e.condiciones.splice(Number(b.dataset.condX), 1); renderEditor(); }));
     const cm = $("#co-cond-mas"); if (cm) cm.addEventListener("click", () => {
       leerFormulario(); e.condiciones.push({ texto: "", tipo: "propia", on: true }); e._pleg.propia = false; renderEditor();
@@ -2391,8 +2490,11 @@ export function iniciarComercial(contenedor, datosUsuario, uid, correo) {
       cargas: ORDEN_CARGA.filter(x => limpias.some(r => r.tipoCarga === x)),
       servicios: ORDEN_SERV.filter(x => limpias.some(r => r.tipoServicio === x)),
     } : { tipoCarga: e.tipoCarga, tipoServicio: e.tipoServicio };
+    const sinImporte = (e.condiciones || []).filter(c => demoraAplica(c, incluyeCruce)).find(c => c.on && c.monedaMonto && !(num(c.monto) >= 0));
+    if (sinImporte) { err.textContent = `Escribe el importe de: ${sinImporte.tipo === "demora" ? String(sinImporte.texto).split(":")[0] : "movimiento local"}.`; return; }
     const condicionesSel = (e.condiciones || []).filter(c => demoraAplica(c, incluyeCruce))
-      .map(c => ({ texto: String(c.texto || "").trim(), tipo: c.tipo, on: !!c.on, ...(c.id ? { id: c.id } : {}) })).filter(c => c.texto);
+      .map(c => ({ texto: String(c.texto || "").trim(), tipo: c.tipo, on: !!c.on, ...(c.id ? { id: c.id } : {}),
+        ...(c.monedaMonto && num(c.monto) != null ? { monto: num(c.monto), monedaMonto: c.monedaMonto, montoManual: !!c.montoManual } : {}) })).filter(c => c.texto);
     const botones = $("#co-cuerpo").querySelectorAll(".co-acciones button");
     botones.forEach(b => b.disabled = true);
     try {
@@ -2655,7 +2757,7 @@ export function iniciarAjustesComercial(caja, resumen) {
       </div>
       <p class="nota">La clave de ORS la ven quienes tienen Comercial (la usa su navegador). Plan gratis: 2,000 rutas y 1,000 búsquedas al día.</p>
       <div class="co-h3">Condiciones (catálogo)</div>
-      <p class="nota" style="margin-top:0;">En cada cotización nueva salen todas marcadas, en este orden; quien cotiza desmarca las que no aplican. Las cotizaciones ya hechas no cambian. Escribe [moneda] donde deba decir "pesos mexicanos (MXN)" o "dólares americanos (USD)" según la cotización.</p>
+      <p class="nota" style="margin-top:0;">En cada cotización nueva salen todas marcadas, en este orden; quien cotiza desmarca las que no aplican. Las cotizaciones ya hechas no cambian. Escribe [moneda] donde deba decir "pesos mexicanos (MXN)" o "dólares americanos (USD)" según la cotización, y [movimiento local] donde deba ir el costo del movimiento local (abajo).</p>
       <div id="caj-conds" style="max-width:760px;"></div>
       <button type="button" class="co-link" id="caj-cond-mas" style="font-size:13px;margin-top:6px;">+ Agregar condición</button>
       <div class="co-h3">Cruce</div>
@@ -2673,7 +2775,12 @@ export function iniciarAjustesComercial(caja, resumen) {
           <td><select data-d="por" style="width:auto;"><option value="hora"${d.por === "hora" ? " selected" : ""}>hora</option><option value="dia"${d.por !== "hora" ? " selected" : ""}>día</option></select></td>
           <td><select data-d="moneda" style="width:auto;"><option value="MXN"${d.moneda !== "USD" ? " selected" : ""}>MXN</option><option value="USD"${d.moneda === "USD" ? " selected" : ""}>USD</option></select></td></tr>`).join("")}</tbody>
       </table></div>
-      <small class="nota">Cada lugar sale como condición (con interruptor) en la cotización, p. ej.: "${esc(textoDemora(demorasDe(ajustes).find(d => d.id === "patio")))}" Por día se cobra por día o fracción. Aduana solo sale cuando la cotización incluye cruce. Los borradores toman estos valores al abrirlos; las enviadas no cambian.</small>
+      <small class="nota">Cada lugar sale como condición (con interruptor) en la cotización, p. ej.: "${esc(textoDemora(demorasDe(ajustes).find(d => d.id === "patio")))}" Por día se cobra por día o fracción. Aduana solo sale cuando la cotización incluye cruce. Los borradores toman estos valores al abrirlos; las enviadas no cambian. En una cotización en USD, las que están en MXN se pasan a dólares con el tipo de cambio de la cotización; quien cotiza puede editar el importe.</small>
+      <div class="co-h3">Movimiento local</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><label style="margin:0;">Costo mínimo</label>
+        <input type="number" min="0" step="0.01" id="caj-ml-monto" value="${esc(movLocalDe(ajustes).monto)}" style="width:130px;">
+        <select id="caj-ml-moneda" style="width:auto;"><option value="MXN"${movLocalDe(ajustes).moneda !== "USD" ? " selected" : ""}>MXN</option><option value="USD"${movLocalDe(ajustes).moneda === "USD" ? " selected" : ""}>USD</option></select></div>
+      <small class="nota">Sale donde la condición del catálogo diga [movimiento local], p. ej.: "…Un movimiento local tiene el costo mínimo de [movimiento local]. Si el kilometraje…" → "${esc(montoTxt(num(movLocalDe(ajustes).monto), movLocalDe(ajustes).moneda))}". En una cotización de otra moneda se convierte con su tipo de cambio; quien cotiza puede editar el importe.</small>
       <div class="acciones-form" style="margin-top:14px;"><button type="button" id="caj-ok">Guardar</button></div>`;
     const q = (sel) => caja.querySelector(sel);
     const err = (t) => { q("#caj-error").textContent = t || ""; };
@@ -2715,11 +2822,13 @@ export function iniciarAjustesComercial(caja, resumen) {
         return { id: tr.dataset.dem, libre: num(v("libre")), cargo: num(v("cargo")), por: v("por"), moneda: v("moneda") };
       });
       if (demoras.some(d => !(d.libre >= 0) || !(d.cargo >= 0))) { err("Revisa el tiempo libre y el cargo de cada demora."); return; }
+      const movimientoLocal = { monto: num(q("#caj-ml-monto").value), moneda: q("#caj-ml-moneda").value === "USD" ? "USD" : "MXN" };
+      if (!(movimientoLocal.monto >= 0)) { err("Escribe el costo mínimo del movimiento local."); return; }
       err();
       try {
         await setDoc(doc(db, COL_CFG, "ajustes"), { umbrales, tipoCambio: tc, vigenciaDias: Math.round(vig), orsKey: q("#caj-ors").value.trim(),
           condiciones: ajustes.condiciones, // texto viejo: lo siguen usando las cotizaciones de antes del catálogo
-          condicionesLista, cruces, demoras, actualizadoMs: Date.now() });
+          condicionesLista, cruces, demoras, movimientoLocal, actualizadoMs: Date.now() });
         const ok = q("#caj-exito"); ok.textContent = "Ajustes de Comercial guardados."; ok.classList.remove("oculto"); setTimeout(() => ok.classList.add("oculto"), 5000);
       } catch (x) { err("No se pudieron guardar: " + x.message); }
     });
