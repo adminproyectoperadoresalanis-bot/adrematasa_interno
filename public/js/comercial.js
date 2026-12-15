@@ -767,8 +767,9 @@ export async function generarPdf(cot, cliente, ajustes, firma, opciones = {}) {
       pdf.setFont("helvetica", "normal");
     }
     pdf.setFontSize(7.5); pdf.setTextColor(...GRIS);
-    pdf.text("Autotransportes Alanis · Carretera Aeropuerto Km 2.75, Col. América 4, Nuevo Laredo, Tamps., C.P. 88299 · (867) 711 6565", 108, 272, { align: "center" });
-    if (paginas > 1) pdf.text(`${p} / ${paginas}`, X1, 272, { align: "right" });
+    pdf.text("Autotransportes Alanis · Carretera Aeropuerto Km 2.75, Col. América 4, Nuevo Laredo, Tamps., C.P. 88299 · (867) 711 6565", 108, 269, { align: "center" });
+    // 2026-12-14: folio y número de página abajo a la derecha, en todas las hojas.
+    pdf.text(`${cot.folio ? cot.folio + " · " : ""}${p} de ${paginas}`, X1, 273.5, { align: "right" });
   }
   const nombre = `${cot.folio || "cotizacion"}.pdf`;
   if (opciones.descargar !== false) pdf.save(nombre);
