@@ -10,8 +10,8 @@
    - Café del logo (#2C1E0F) como base, cobre (#C0652A) como acento.
    - Títulos en Fraunces, texto en Inter (Google Fonts; si no cargan, usa
      la letra del sistema).
-   - En computadora (≥ 1024 px) el menú inferior se vuelve barra lateral
-     café con el logo. En celular sigue abajo.
+   - En computadora (≥ 1024 px) el menú es una barra lateral café con todas
+     las áreas; esa parte vive en navegacion.js. En celular sigue abajo.
    - Algunas pantallas meten sus propios estilos desde JS (Panel, Utilidades).
      Por eso varias reglas van con "html body" adelante: así ganan sin
      tener que tocar esos archivos.
@@ -37,8 +37,7 @@
   --sombra: 0 1px 2px rgba(44,30,15,.05), 0 6px 18px rgba(44,30,15,.06);
   --letra: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --letra-titulo: 'Fraunces', Georgia, 'Times New Roman', serif;
-  --ancho-lateral: 236px;
-}
+  }
 
 /* ---------- Base ---------- */
 html body {
@@ -303,84 +302,7 @@ html body .pg-linea { color: var(--tenue); border-top-color: #F1E8DB; }
 .nav-boton:hover { background: var(--crema); }
 .nav-boton.activo { color: var(--cobre); border-top-color: var(--cobre); }
 
-/* ---------- Computadora: menú como barra lateral café ---------- */
-@media (min-width: 1024px) {
-  body.tiene-nav .app-shell { padding-left: var(--ancho-lateral); }
-  body.tiene-nav main#contenido-app { padding: 28px 32px 40px; }
-
-  body.tiene-nav .nav-inferior {
-    top: 0;
-    right: auto;
-    width: var(--ancho-lateral);
-    flex-direction: column;
-    gap: 4px;
-    padding: 22px 16px;
-    background: linear-gradient(180deg, var(--cafe) 0%, var(--cafe-2) 100%);
-    border: 0;
-    box-shadow: none;
-    z-index: 20;
-  }
-  body.tiene-nav .nav-inferior::before {
-    content: "ADREMATASA INTERNO";
-    display: block;
-    padding: 72px 4px 0;
-    margin-bottom: 22px;
-    font-size: 12px;
-    letter-spacing: .14em;
-    color: rgba(243,233,220,.75);
-    background: url("../img/logo-alanis.png") left top / auto 62px no-repeat;
-    /* El logo es café; aquí se ve blanco */
-    filter: brightness(0) invert(1);
-    opacity: .95;
-  }
-  body.tiene-nav .nav-boton {
-    flex: 0 0 auto;
-    flex-direction: row;
-    gap: 12px;
-    padding: 11px 12px;
-    border: 0;
-    border-radius: 11px;
-    color: #F3E9DC;
-    opacity: .85;
-    font-size: 14.5px;
-    font-weight: 500;
-    text-align: left;
-    hyphens: none;
-  }
-  body.tiene-nav .nav-boton:hover { background: rgba(255,255,255,.07); opacity: 1; }
-  body.tiene-nav .nav-boton.activo {
-    background: var(--cobre);
-    color: #fff;
-    opacity: 1;
-    font-weight: 600;
-    box-shadow: 0 4px 12px rgba(0,0,0,.25);
-  }
-  html body.tiene-nav .nav-boton .punto-alerta { position: static; margin-left: auto; }
-
-  /* Encabezado claro, alineado al contenido (el logo ya va en la barra) */
-  body.tiene-nav .encabezado {
-    background: transparent;
-    padding: 16px 32px 0;
-    min-height: 0;
-    position: relative;
-    z-index: 30;
-  }
-  body.tiene-nav .encabezado > span:first-child { visibility: hidden; }
-  body.tiene-nav .btn-notificaciones {
-    color: var(--cafe);
-    background: var(--tarjeta);
-    border: 1px solid var(--linea);
-    border-radius: 10px;
-    padding: 9px;
-  }
-  body.tiene-nav .btn-notificaciones:hover { background: var(--tinte); }
-  body.tiene-nav .chip-usuario {
-    color: var(--cafe);
-    background: var(--tarjeta);
-    border: 1px solid var(--linea);
-    padding: 4px 10px 4px 4px;
-  }
-  body.tiene-nav .chip-usuario:hover { background: var(--tinte); }
-  body.tiene-nav .avatar-usuario { width: 30px; height: 30px; }
-  body.tiene-nav .avatar-usuario-grande { width: 38px; height: 38px; }
-}
+/* ---------- Computadora ----------
+   La barra lateral (menú con todas las áreas) y el encabezado claro de
+   computadora los dibuja navegacion.js (inyectarEstilosLateral), con los
+   colores de las variables de arriba. */

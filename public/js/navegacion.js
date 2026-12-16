@@ -45,6 +45,12 @@
 // Actualizaciones, e irA(): desde el Panel, cada número abre su pantalla.
 // 2026-11-06 (pedido de Ivan): "Análisis de operaciones" (analisisOperaciones.js):
 // volumen, clientes, destinos, remolques y tiempos sin dinero. Tabla de accesos.
+// 2026-12-16 (pedido de Ivan, tema Café y cobre, idea B): en computadora
+// (≥ 1024 px) el menú inferior se vuelve barra lateral con TODAS las áreas
+// del usuario siempre a la vista. Al entrar a un área, su menú propio (los
+// renglones de RH, las pestañas de Operadores/Tráfico) se despliega en la
+// barra, debajo del área. En celular todo sigue igual (menú inferior +
+// Utilidades). Los estilos de la barra van en inyectarEstilosLateral().
 
 // Catálogo de opciones de Utilidades — lo usa configuracion.js para armar las
 // columnas de la tabla de accesos. Al agregar una opción nueva basta con
@@ -363,6 +369,109 @@ function inyectarEstilosUtilidades() {
   document.head.appendChild(estilo);
 }
 
+// ---- Barra lateral de computadora (2026-12-16) ----
+const MEDIA_ESCRITORIO = "(min-width: 1024px)";
+const esEscritorio = () => window.matchMedia(MEDIA_ESCRITORIO).matches;
+
+// Usa los colores de tema-cafe.css (variables --cafe, --cobre…); si ese
+// archivo no está, cae a los mismos valores fijos.
+function inyectarEstilosLateral() {
+  if (document.getElementById("estilos-lateral")) return;
+  const estilo = document.createElement("style");
+  estilo.id = "estilos-lateral";
+  estilo.textContent = `
+    .lat { display: none; }
+    @media ${MEDIA_ESCRITORIO} {
+      body.tiene-nav .app-shell { padding-left: 248px; }
+      body.tiene-nav main#contenido-app { padding: 22px 32px 40px; }
+      body.tiene-nav .nav-inferior {
+        top: 0; right: auto; bottom: 0; width: 248px; z-index: 20;
+        flex-direction: column; padding: 20px 14px 14px; overflow-y: auto;
+        background: linear-gradient(180deg, var(--cafe, #2C1E0F) 0%, var(--cafe-2, #3B2815) 100%);
+        border: 0; box-shadow: none; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,.2) transparent;
+      }
+      body.tiene-nav .nav-inferior::before {
+        content: "ADREMATASA INTERNO"; display: block; flex: none;
+        padding: 66px 4px 0; margin-bottom: 16px;
+        font-size: 11.5px; letter-spacing: .14em; color: #F3E9DC;
+        background: url("img/logo-alanis.png") left top / auto 56px no-repeat;
+        filter: brightness(0) invert(1); opacity: .8;
+      }
+      body.tiene-nav .nav-inferior .nav-boton { display: none; }
+      body.tiene-nav .lat { display: flex; flex-direction: column; gap: 2px; flex: 1 0 auto; }
+      .lat-item {
+        display: flex; align-items: center; gap: 11px; width: 100%;
+        padding: 9px 11px; border: 0; border-radius: 10px; background: transparent;
+        color: #F3E9DC; opacity: .86; font: inherit; font-size: 14px; font-weight: 500;
+        text-align: left; cursor: pointer; box-shadow: none;
+      }
+      .lat-item svg { width: 19px; height: 19px; flex: 0 0 auto; }
+      .lat-item span:not(.punto-alerta) { flex: 1; min-width: 0; }
+      .lat-item:hover { background: rgba(255,255,255,.07); opacity: 1; }
+      .lat-item.activo { background: var(--cobre, #C0652A); color: #fff; opacity: 1; font-weight: 600; box-shadow: 0 4px 12px rgba(0,0,0,.25); }
+      .lat-item.abierta { background: rgba(255,255,255,.09); opacity: 1; font-weight: 600; }
+      .lat-item.activo:hover { background: var(--cobre, #C0652A); }
+      .lat .punto-alerta { background: #E8553F; }
+      .lat-item.activo .punto-alerta { background: #fff; }
+      .lat-sec { font-size: 10.5px; font-weight: 600; letter-spacing: .14em; color: rgba(243,233,220,.55); margin: 14px 11px 5px; text-transform: uppercase; }
+      .lat-sub { display: none; flex-direction: column; gap: 1px; margin: 2px 0 6px 20px; padding-left: 8px; border-left: 1px solid rgba(255,255,255,.15); }
+      .lat-area.abierta .lat-sub { display: flex; }
+      .lat-sub-titulo { font-size: 10px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: rgba(243,233,220,.45); margin: 6px 10px 2px; }
+      .lat-subitem {
+        display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px;
+        border: 0; border-radius: 8px; background: transparent; color: #F3E9DC; opacity: .78;
+        font: inherit; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; box-shadow: none;
+      }
+      .lat-subitem span:not(.punto-alerta) { flex: 1; min-width: 0; }
+      .lat-subitem:hover { background: rgba(255,255,255,.07); opacity: 1; }
+      .lat-subitem.activo { background: var(--cobre, #C0652A); color: #fff; opacity: 1; font-weight: 600; }
+      .lat-subitem.activo:hover { background: var(--cobre, #C0652A); }
+      .lat-subitem.activo .punto-alerta { background: #fff; }
+      .lat-pie { margin-top: auto; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.1); }
+      .lat-miga { font-size: 12.5px; color: var(--tenue, #8A7663); margin: 0 0 2px; }
+      html body .utilidades-ruta.lat-titulo { margin: 0 0 16px; }
+
+      /* Encabezado claro: el logo ya va en la barra */
+      body.tiene-nav .encabezado { background: transparent; padding: 14px 32px 0; min-height: 0; position: relative; z-index: 30; }
+      body.tiene-nav .encabezado > span:first-child { visibility: hidden; }
+      body.tiene-nav .btn-notificaciones { color: var(--cafe, #2C1E0F); background: var(--tarjeta, #fff); border: 1px solid var(--linea, #EADFCF); border-radius: 10px; padding: 9px; }
+      body.tiene-nav .btn-notificaciones:hover { background: var(--tinte, #F6E4D3); }
+      body.tiene-nav .chip-usuario { color: var(--cafe, #2C1E0F); background: var(--tarjeta, #fff); border: 1px solid var(--linea, #EADFCF); padding: 4px 10px 4px 4px; }
+      body.tiene-nav .chip-usuario:hover { background: var(--tinte, #F6E4D3); }
+      body.tiene-nav .chip-usuario .avatar-usuario { width: 30px; height: 30px; }
+    }
+  `;
+  document.head.appendChild(estilo);
+}
+
+// HTML de la barra: Panel arriba, las áreas (opciones de Utilidades) con su
+// submenú, y abajo las demás pestañas (Configuración).
+function htmlLateral(tabs) {
+  const tabPanel = tabs.find(t => t.id === "panel");
+  const tabAreas = tabs.find(t => t.opciones);
+  const otras = tabs.filter(t => t !== tabPanel && t !== tabAreas);
+  const itemTab = (t) => `<button type="button" class="lat-item" data-lat-tab="${t.id}">${ICONOS[t.id] || ""}<span>${t.etiqueta}</span></button>`;
+  const subitem = (op, it) => `<button type="button" class="lat-subitem" data-lat-area="${op.id}" data-lat-item="${it.id}"><span>${it.etiqueta}</span>${punto(it.id)}</button>`;
+  const submenu = (op) => {
+    if (op.grupos) {
+      return `<div class="lat-sub">${op.grupos.map(g => `<div class="lat-sub-titulo">${g.titulo}</div>${g.items.map(it => subitem(op, it)).join("")}`).join("")}</div>`;
+    }
+    if (op.subtabs) return `<div class="lat-sub">${op.subtabs.map(st => subitem(op, st)).join("")}</div>`;
+    return "";
+  };
+  return `
+    <div class="lat">
+      ${tabPanel ? itemTab(tabPanel) : ""}
+      ${tabAreas && tabAreas.opciones.length ? `<div class="lat-sec">Áreas</div>
+        ${tabAreas.opciones.map(op => `
+          <div class="lat-area" data-area="${op.id}">
+            <button type="button" class="lat-item" data-lat-area="${op.id}">${ICONOS[op.id] || ""}<span>${op.etiqueta}</span>${punto(op.id)}</button>
+            ${submenu(op)}
+          </div>`).join("")}` : ""}
+      ${otras.length ? `<div class="lat-pie">${otras.map(itemTab).join("")}</div>` : ""}
+    </div>`;
+}
+
 // ---- Ir a una pantalla desde código (2026-10-31, lo usa el Panel) ----
 // destino: { opcion: "rh" | "comercial" | "trafico" | …, item?: id del renglón
 // de RH o del toggle (subtab), filtro?: dato que la pantalla recoge con
@@ -414,7 +523,8 @@ export function iniciarNavegacion(rol, pantallas, pantallaInicial, opcionesPermi
   } else {
     nav.innerHTML = tabs.map(t => `
       <button type="button" class="nav-boton" data-tab="${t.id}">${ICONOS[t.id] || ""}<span>${t.etiqueta}</span>${t.id === "utilidades" ? punto("utilidades") : ""}</button>
-    `).join("");
+    `).join("") + htmlLateral(tabs);
+    inyectarEstilosLateral();
     nav.classList.remove("oculto");
     document.body.classList.add("tiene-nav");
     refrescarAlertas();
@@ -601,11 +711,60 @@ export function iniciarNavegacion(rol, pantallas, pantallaInicial, opcionesPermi
     });
   }
 
+  // Marca en la barra lateral dónde está el usuario. `clave` es el id de una
+  // pestaña (panel, configuracion, utilidades) o de un área; `idItem`, el
+  // renglón del submenú (si aplica).
+  function marcarLateral(clave, idItem = null) {
+    nav.querySelectorAll(".lat-area").forEach(a => a.classList.toggle("abierta", a.dataset.area === clave));
+    nav.querySelectorAll(".lat-item[data-lat-tab]").forEach(b => b.classList.toggle("activo", b.dataset.latTab === clave));
+    nav.querySelectorAll(".lat-item[data-lat-area]").forEach(b => {
+      const esta = b.dataset.latArea === clave;
+      b.classList.toggle("activo", esta && !idItem);
+      b.classList.toggle("abierta", esta && !!idItem);
+    });
+    nav.querySelectorAll(".lat-subitem").forEach(b => {
+      b.classList.toggle("activo", b.dataset.latArea === clave && b.dataset.latItem === idItem);
+    });
+  }
+
+  // Computadora: el área se abre sin la fila de toggles ni la lista de RH,
+  // porque ese menú ya está en la barra. Si no se pide renglón, abre el primero.
+  function abrirEnEscritorio(tab, opcion, idItem) {
+    nav.querySelectorAll(".nav-boton").forEach(btn => btn.classList.toggle("activo", btn.dataset.tab === tab.id));
+    let pantalla = opcion.pantalla;
+    let titulo = "";
+    let miga = "";
+    let activo = null;
+    if (opcion.grupos) {
+      const grupo = opcion.grupos.find(g => g.items.some(it => it.id === idItem)) || opcion.grupos[0];
+      const item = grupo.items.find(it => it.id === idItem) || grupo.items[0];
+      pantalla = item.id; activo = item.id; titulo = item.etiqueta;
+      miga = `${opcion.etiqueta} › ${grupo.titulo}`;
+    } else if (opcion.subtabs) {
+      const st = opcion.subtabs.find(x => x.id === idItem) || opcion.subtabs[0];
+      pantalla = st.id; activo = st.id; titulo = st.etiqueta;
+      miga = opcion.etiqueta;
+    }
+    contenidoApp.innerHTML = `
+      ${miga ? `<div class="lat-miga">${miga}</div>` : ""}
+      ${titulo ? `<div class="utilidades-ruta lat-titulo">${titulo}</div>` : ""}
+      <div class="utilidades-contenido"></div>
+    `;
+    marcarLateral(opcion.id, activo);
+    dibujarPantalla(pantalla, contenidoApp.querySelector(".utilidades-contenido"));
+    refrescarAlertas();
+    window.scrollTo({ top: 0 });
+  }
+
   navegador = (destino) => {
     const tab = tabs.find(t => t.opciones && t.opciones.some(op => op.id === destino.opcion));
     if (!tab) return false;
     const opcion = tab.opciones.find(op => op.id === destino.opcion);
     if (destino.filtro) filtrosPendientes[opcion.id] = destino.filtro;
+    if (esEscritorio()) {
+      abrirEnEscritorio(tab, opcion, destino.item);
+      return true;
+    }
     nav.querySelectorAll(".nav-boton").forEach(btn => btn.classList.toggle("activo", btn.dataset.tab === tab.id));
     const contenedor = encabezadoOpcion(tab, opcion, opcion.etiqueta);
     if (opcion.grupos) {
@@ -627,6 +786,7 @@ export function iniciarNavegacion(rol, pantallas, pantallaInicial, opcionesPermi
     nav.querySelectorAll(".nav-boton").forEach(btn => {
       btn.classList.toggle("activo", btn.dataset.tab === idTab);
     });
+    marcarLateral(idTab);
     const tab = tabs.find(t => t.id === idTab);
     if (tab && tab.opciones) {
       mostrarUtilidades(tab);
@@ -637,6 +797,19 @@ export function iniciarNavegacion(rol, pantallas, pantallaInicial, opcionesPermi
 
   nav.querySelectorAll(".nav-boton").forEach(btn => {
     btn.addEventListener("click", () => mostrar(btn.dataset.tab));
+  });
+
+  // Barra lateral (computadora)
+  nav.querySelectorAll("[data-lat-tab]").forEach(btn => {
+    btn.addEventListener("click", () => mostrar(btn.dataset.latTab));
+  });
+  nav.querySelectorAll("[data-lat-area]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const tab = tabs.find(t => t.opciones && t.opciones.some(op => op.id === btn.dataset.latArea));
+      if (!tab) return;
+      const opcion = tab.opciones.find(op => op.id === btn.dataset.latArea);
+      abrirEnEscritorio(tab, opcion, btn.dataset.latItem || null);
+    });
   });
 
   const inicial = tabs.some(t => t.id === pantallaInicial) ? pantallaInicial : tabs[0].id;
