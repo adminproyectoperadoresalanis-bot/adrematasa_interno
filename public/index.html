@@ -1,10 +1,20 @@
 <!DOCTYPE html>
+<!-- ##########################################################################
+     PROYECTO: ADREMATASA INTERNO  (Codespace: adrematasa_interno)
+     RUTA:     /workspaces/adrematasa_interno/public/index.html
+     2026-12-16: tema Café y cobre (letras + css/tema-cafe.css + logo en el encabezado)
+     ########################################################################## -->
 <html lang="es">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Adrematasa Interno</title>
+<!-- Tema Café y cobre (2026-12-16): letras de Google Fonts + tema-cafe.css después de estilos.css -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="css/estilos.css?v=5">
+<link rel="stylesheet" href="css/tema-cafe.css?v=1">
 </head>
 <body>
 <div id="vista-cargando" class="pantalla-auth">
@@ -73,7 +83,7 @@
 </div>
 <div id="vista-app" class="app-shell oculto">
   <header class="encabezado">
-    <span>Adrematasa Interno</span>
+    <span><img class="encabezado-logo" src="img/logo-alanis.png" alt="Autotransportes Alanis"><span class="encabezado-titulo">Adrematasa <b>Interno</b></span></span>
     <span class="usuario-info">
       <span id="notificaciones-wrap" class="notificaciones-wrap oculto">
         <button type="button" id="btn-notificaciones" class="btn-notificaciones" title="Notificaciones">
