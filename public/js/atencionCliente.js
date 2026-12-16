@@ -60,6 +60,15 @@
 //      en escritorio normal la tabla tiene su propio scroll con títulos fijos.
 //      Botones Excel + Pantalla completa (cobre) juntos a la derecha (2026-12-16),
 //      con la leyenda del Excel debajo; en pantalla completa, en un solo renglón.
+//      CORRECCIONES (2026-12-16): doble clic en una fila abre el registro
+//      completo; Atención al Cliente corrige Salida, Arribo y Descargado. Se
+//      guardan en demorasCaptura[clave].corr (con quién y cuándo), sobreviven a
+//      nuevos pegados y se marcan con ✎. Si se corrige la Salida, las horas de
+//      patio se recalculan (Salida − Entrada).
+//      SALIDA ANTICIPADA: si la caja llegó al cliente más de N h (tolerancia,
+//      default 3) antes de la cita, esas horas se suman a las de patio, como si
+//      hubiera salido a tiempo (llegar justo a la cita). Se puede quitar por
+//      caja en el registro. En destino la estadía ya corre desde la cita.
 // Se agrupa por "Cliente 2" (quien paga). Tránsito y En cliente no traen esa
 // columna: se toma del despacho (catálogo cliente → cliente 2 que se va
 // acumulando en atencion_cliente/clientes); si no aparece, se usa "Cliente".
@@ -247,7 +256,7 @@ function modeloCliente(texto) {
 }
 
 // Demoras LW
-const PARAM_DEMORAS = { horasLibres: 24, demora: 3780, litrosHora: 2.5, precioDiesel: 29, horasLibresDesc: 24, estadiaDia: 8640 };
+const PARAM_DEMORAS = { horasLibres: 24, demora: 3780, litrosHora: 2.5, precioDiesel: 29, horasLibresDesc: 24, estadiaDia: 8640, tolAnticipada: 3 };
 const ESTATUS_DEMORA = ["Descarga en tiempo", "Se reagendó"];
 const claveDemora = (rem, entrada) => `${String(rem).replace(/[^A-Za-z0-9]/g, "")}_${String(entrada).replace(/[^0-9ap]/gi, "").toLowerCase()}`;
 // Pegado nuevo = "Vista general" de Adrematasa; el anterior (Horas patio) sigue sirviendo.
@@ -420,6 +429,20 @@ function inyectarEstilos() {
 .ac .ac-dem tr[data-clave].marca td{background:#f0dcb4;box-shadow:inset 0 2px 0 var(--oro),inset 0 -2px 0 var(--oro)}
 .ac .ac-dem tr[data-clave].marca td:first-child{box-shadow:inset 4px 0 0 var(--oro),inset 0 2px 0 var(--oro),inset 0 -2px 0 var(--oro)}
 .ac .ac-dem tr[data-clave].marca td:last-child{box-shadow:inset -2px 0 0 var(--oro),inset 0 2px 0 var(--oro),inset 0 -2px 0 var(--oro)}
+.ac-corr{color:#c0652a;font-weight:700;cursor:help}.ac td .des.ac-ant{color:#c0652a;font-weight:600}
+.ac-modal-fondo{max-width:none;margin:0;position:fixed;inset:0;background:rgba(44,30,15,.45);z-index:3000;display:flex;align-items:center;justify-content:center;padding:14px}
+.ac-modal{background:#fff;border-radius:14px;max-width:760px;width:100%;max-height:92vh;overflow:auto;box-shadow:0 12px 40px rgba(0,0,0,.25);padding:18px 20px}
+.ac-modal h3{margin:0 0 2px;font-size:1.1rem}.ac-modal .sub{color:var(--g);font-size:.8rem;margin-bottom:12px}
+.ac-reg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 14px;margin-bottom:12px}@media(max-width:640px){.ac-reg{grid-template-columns:1fr 1fr}}
+.ac-reg div{font-size:.8rem}.ac-reg label{display:block;color:var(--g);font-size:.7rem}.ac-reg b{font-weight:600}
+.ac-edit{background:#faf4ec;border:1px solid #ecd9c3;border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.ac-edit h4{margin:0 0 8px;font-size:.85rem;color:#c0652a}.ac-edit .g{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}@media(max-width:640px){.ac-edit .g{grid-template-columns:1fr}}
+.ac-edit label{display:block;font-size:.72rem;color:var(--g);margin-bottom:3px}.ac-edit input[type=datetime-local]{width:100%;border:1px solid var(--b);border-radius:7px;padding:6px;font:inherit;font-size:.8rem}
+.ac-edit .orig{font-size:.68rem;color:var(--g);margin-top:2px}.ac-edit .orig.cambio{color:#c0652a;font-weight:600}
+.ac-calc{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}@media(max-width:640px){.ac-calc{grid-template-columns:1fr 1fr}}
+.ac-calc div{background:#f5f3f0;border-radius:8px;padding:7px 9px;font-size:.72rem;color:var(--g)}.ac-calc b{display:block;color:var(--c);font-size:.95rem}
+.ac-modal .pie{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center}.ac-modal .pie .izq{margin-right:auto;font-size:.72rem;color:var(--g)}
+.ac-btn.cobre{background:#c0652a;border-color:#c0652a;color:#fff;font-weight:600}
 .ac-par-sep{width:1px;align-self:stretch;background:var(--b);margin:0 4px}
 .ac-dos{display:grid;grid-template-columns:1fr 1fr;gap:10px}@media(max-width:899px){.ac-dos{grid-template-columns:1fr}}
 .ac tr.xl td{background:#f2f8f3}.ac td .des{display:block;color:var(--g);font-size:.7rem}
@@ -597,7 +620,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   // ------------------------------------------------------------ DEMORAS LW
   const capDe = (r) => {
     const c = est.captura[r.clave] || {};
-    return { factura: c.factura != null ? c.factura : (r.facturaPegada || ""), revisado: !!c.revisado, estatus: c.estatus || ESTATUS_DEMORA[0], obs: c.obs || "" };
+    return { factura: c.factura != null ? c.factura : (r.facturaPegada || ""), revisado: !!c.revisado, estatus: c.estatus || ESTATUS_DEMORA[0], obs: c.obs || "",
+      corr: c.corr || null, sinAjuste: !!c.sinAjuste };
   };
   async function guardarCaptura(clave, cambios) {
     const actual = { ...(est.captura[clave] || {}), ...cambios };
@@ -653,10 +677,30 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       return String(va).localeCompare(String(vb), "es", { numeric: true }) * dir;
     });
   }
-  function filaDem(r) {
-    const p = est.paramDem, d = destinoDemora(r, est.meta.demoras && est.meta.demoras.importadoMs);
-    const c = calcularDemora(r, p), e = calcularEstadia(d, p);
-    return { r, k: capDe(r), d, c: { ...c, ...e, totalGen: c.total + e.estadia } };
+  // Aplica las correcciones capturadas (salida / arribo / descargado) sobre el renglón pegado.
+  function conCorrecciones(r0, corr) {
+    if (!corr) return r0;
+    const r = { ...r0, original: r0 };
+    ["salida", "arribo", "descargado"].forEach((f) => { if (corr[f] != null) r[f] = corr[f]; });
+    if (corr.arribo != null) r.puntualidad = null; // se recalcula con el arribo corregido
+    if (corr.salida != null) {
+      const e = msTexto(r.entrada), s2 = msTexto(r.salida);
+      if (e != null && s2 != null) r.horas = Math.max(0, Math.round((s2 - e) / 36e5));
+    }
+    return r;
+  }
+  function filaDem(r0) {
+    const p = est.paramDem, k = capDe(r0), r = conCorrecciones(r0, k.corr);
+    const d = destinoDemora(r, est.meta.demoras && est.meta.demoras.importadoMs);
+    // Salida anticipada: horas entre el arribo y la cita, si pasan la tolerancia.
+    const arr = msTexto(r.arribo), cita = msTexto(r.cita);
+    const ant = arr != null && cita != null && cita > arr ? Math.round((cita - arr) / 36e5) : 0;
+    const anticipada = ant > (p.tolAnticipada ?? 3);
+    const suma = anticipada && !k.sinAjuste ? ant : 0;
+    const base = calcularDemora(r, p);
+    const c = suma ? calcularDemora({ ...r, horas: (r.horas ?? 0) + suma }, p) : base;
+    const e = calcularEstadia(d, p);
+    return { r, k, d, c: { ...c, ...e, totalGen: c.total + e.estadia, ant, anticipada, suma, horasCalc: (r.horas ?? 0) + suma, recuperado: c.total - base.total } };
   }
   const paraExcel = (r) => { const c = capDe(r); return c.revisado && !String(c.factura).trim(); };
   function vistaDemoras() {
@@ -668,14 +712,16 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div><label>Precio diésel ($/litro)</label><input type="number" min="0" step="0.01" data-par="precioDiesel" value="${p.precioDiesel}"></div>
       <div class="ac-par-sep"></div>
       <div><label>Horas libres (descarga)</label><input type="number" min="0" step="1" data-par="horasLibresDesc" value="${p.horasLibresDesc}"></div>
-      <div><label>Estadía destino ($ por cada 24 h)</label><input type="number" min="0" step="0.01" data-par="estadiaDia" value="${p.estadiaDia}"></div></div>`;
+      <div><label>Estadía destino ($ por cada 24 h)</label><input type="number" min="0" step="0.01" data-par="estadiaDia" value="${p.estadiaDia}"></div>
+      <div class="ac-par-sep"></div>
+      <div><label>Salida anticipada: tolerancia (h)</label><input type="number" min="0" step="1" data-par="tolAnticipada" value="${p.tolAnticipada}"></div></div>`;
     const nTerm = Object.keys(est.viajes).length, mt = est.meta.demorasTerm;
     const cajas = cajaPegado("demoras").replace("Último pegado:", "Pendientes: último pegado").replace("y pégala aquí.", `y pégala aquí. Pendientes reemplaza a los pendientes; Terminados se va acumulando. Solo cuentan citas del <b>${CORTE_CITA_TXT}</b> en adelante.`)
       .replace(/(<textarea)/, `<span class="ac-sub" style="display:block;margin-top:2px">Terminados guardados: ${nTerm}${mt && mt.importadoMs ? ` · último pegado ${fmtFH(mt.importadoMs)}${mt.importadoPor && mt.importadoPor.nombre ? " por " + esc(mt.importadoPor.nombre) : ""}` : ""}</span>$1`);
     if (!xs.length) return cajas + par;
     const meses = [...new Set(xs.map((r) => mesDe(r.cita || r.entrada)).filter(Boolean))].sort().reverse();
     const todas = xs.filter((r) => !est.mesDem || mesDe(r.cita || r.entrada) === est.mesDem).map(filaDem);
-    const porEtapa = (e) => todas.filter((x) => (e === "transito" ? ["transito", "salio"].includes(x.d.etapa) : x.d.etapa === e));
+    const porEtapa = (e) => todas.filter((x) => (e === "anticipada" ? x.c.anticipada : e === "transito" ? ["transito", "salio"].includes(x.d.etapa) : x.d.etapa === e));
     const filas = est.etapaDem === "todas" ? todas : porEtapa(est.etapaDem);
     const grupos = {
       todas: filas,
@@ -690,7 +736,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     const vista = xs.some((r) => r.vista);
     const pu = (v) => v == null ? "—" : v <= 0 ? `<span class="ac-pu ok">${v < 0 ? Math.abs(v) + " h antes" : "A tiempo"}</span>` : `<span class="ac-pu tarde">${v} h tarde</span>`;
     return `${cajas}${par}
-      <div class="ac-formula"><b>Cálculo (solo patio):</b> Horas a facturar = Horas patio − ${p.horasLibres}. Demoras = ${pesos(p.demora)} por cada 24 h o fracción (día completo). Diésel = Horas a facturar × ${p.litrosHora} L × ${pesos(p.precioDiesel)} (proporcional). Total = Demoras + Diésel. "Se reagendó" es solo informativo.
+      <div class="ac-formula"><b>Cálculo (solo patio):</b> Horas a facturar = Horas patio − ${p.horasLibres}. Demoras = ${pesos(p.demora)} por cada 24 h o fracción (día completo). Diésel = Horas a facturar × ${p.litrosHora} L × ${pesos(p.precioDiesel)} (proporcional). Total = Demoras + Diésel. "Se reagendó" es solo informativo. <b>Salida anticipada:</b> si llegó al cliente más de ${p.tolAnticipada} h antes de la cita, esas horas se suman a patio. Doble clic en una fila para ver el registro y corregir fechas (✎).
         <br><b>Destino:</b> En cliente = Arribo hasta Descargado, o hasta la hora del reporte si sigue sin descargar ("en curso"). Horas a cobrar = horas desde el arribo (o desde la cita, si llegó antes) − ${p.horasLibresDesc}. Estadía = ${pesos(p.estadiaDia)} por cada 24 h o fracción (día completo). Tránsito y puntualidad son informativos. <b>Total = Patio + Estadía.</b>${vista ? "" : ' <span style="color:var(--wa)">Este pegado es el formato anterior: para ver tránsito y destino pega la <b>Vista general</b> de Adrematasa.</span>'}</div>
       <div class="ac-kpis">
         <div class="ac-k"><b>${porEtapa("patio").length}</b><span>En patio</span></div>
@@ -699,6 +745,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         <div class="ac-k"><b>${filas.reduce((s, x) => s + x.c.dias, 0)} · ${filas.reduce((s, x) => s + x.c.diasC, 0)}</b><span>Días patio · días destino</span></div>
         <div class="ac-k"><b>${pesos(tot(filas, "total"))}</b><span>Patio (demoras + diésel)</span></div>
         <div class="ac-k"><b>${pesos(tot(filas, "estadia"))}</b><span>Estadía en destino</span></div>
+        <div class="ac-k"><b>${pesos(tot(filas, "recuperado"))}</b><span>Salida anticipada · ${filas.filter((x) => x.c.suma).length} cajas</span></div>
         <div class="ac-k w"><b>${grupos.revisadas.length}</b><span>Revisadas sin factura · ${pesos(tot(grupos.revisadas))}</span></div>
         <div class="ac-k"><b>${pesos(tot(filas))}</b><span>Total (patio + destino)</span></div>
       </div>
@@ -706,7 +753,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Mes</span><select class="ac-btn" data-mes-dem><option value="">Todos los meses</option>${meses.map((m) => `<option value="${m}" ${m === est.mesDem ? "selected" : ""}>${mesTxt(m)}</option>`).join("")}</select>
         ${est.antesDem ? `<span class="ac-sub">· ${est.antesDem} con cita antes del ${CORTE_CITA_TXT} fuera</span>` : ""}
         ${est.ignoradosDem ? `<span class="ac-sub" title="Registros de Pendientes sin descargar cuyo estatus ya no es patio, tránsito ni arribo (p. ej. PROGRAMADO EXPORTACION de 2023).">· ${est.ignoradosDem} registro${est.ignoradosDem === 1 ? "" : "s"} viejo${est.ignoradosDem === 1 ? "" : "s"} de Pendientes ignorado${est.ignoradosDem === 1 ? "" : "s"}</span>` : ""}</div>
-      <div class="ac-filtro"><span class="ac-sub" style="width:44px">Etapa</span>${chipE("todas", "Todas", todas.length)}${chipE("patio", "En patio", porEtapa("patio").length)}${chipE("transito", "En tránsito", porEtapa("transito").length)}${chipE("cliente", "En cliente", porEtapa("cliente").length)}${chipE("descargada", "Descargadas", porEtapa("descargada").length)}</div>
+      <div class="ac-filtro"><span class="ac-sub" style="width:44px">Etapa</span>${chipE("todas", "Todas", todas.length)}${chipE("patio", "En patio", porEtapa("patio").length)}${chipE("transito", "En tránsito", porEtapa("transito").length)}${chipE("cliente", "En cliente", porEtapa("cliente").length)}${chipE("descargada", "Descargadas", porEtapa("descargada").length)}${chipE("anticipada", "Salida anticipada", todas.filter((x) => x.c.anticipada).length)}</div>
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Cobro</span>${chip("todas", "Todas")}${chip("revisadas", "Revisadas sin factura")}${chip("pendientes", "Pendientes de revisar")}${chip("facturadas", "Facturadas")}
         <div class="ac-acc"><div class="ac-acc-bt"><button class="ac-btn xls" data-xls ${est.demoras.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${est.demoras.filter(paraExcel).length})</button>
         <button class="ac-btn ac-full-btn" data-full>${est.fullDem ? "✕ Cerrar pantalla completa" : "⤢ Pantalla completa"}</button></div>
@@ -723,14 +770,14 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td><span class="ac-et ${ETAPAS_DEM[d.etapa][1]}">${ETAPAS_DEM[d.etapa][0]}</span></td>
           <td title="${esc(r.cita)}">${esc(r.cita ? corta(r.cita) : "—")}</td>
           <td title="${esc(r.entrada)}">${esc(corta(r.entrada))}</td><td title="${esc(r.salida)}">${r.salida ? esc(corta(r.salida)) : '<span class="ac-sub">En patio</span>'}</td>
-          <td class="n">${r.horas ?? "—"}</td><td class="n"><b>${c.ex}</b></td>
+          <td class="n">${c.suma ? `<span class="des ac-ant" title="Llegó ${c.ant} h antes de la cita: se suman a patio">+${c.suma} h anticipada</span>${r.horas ?? 0} + ${c.suma}` : c.anticipada ? `<span class="des" title="Ajuste quitado en el registro">${c.ant} h antes · sin ajuste</span>${r.horas ?? "—"}` : (r.horas ?? "—")}${k.corr && k.corr.salida != null ? ' <span class="ac-corr" title="Salida corregida">✎</span>' : ""}</td><td class="n"><b>${c.ex}</b></td>
           <td class="n">${c.dias ? `<span class="des">${c.dias} × ${pesos(p.demora)}</span>${pesos(c.demoras)}` : "—"}</td>
           <td class="n">${c.ex ? `<span class="des">${+c.litros.toFixed(2)} L</span>${pesos(c.diesel)}` : "—"}</td>
           <td class="n"><b>${c.total ? pesos(c.total) : "—"}</b></td>
           <td class="n d">${d.transito == null ? "—" : d.transitoCurso ? `<span class="ac-en">${d.transito} h · en curso</span>${r.faltan ? `<span class="des">faltan ${esc(r.faltan)}</span>` : ""}` : `${d.transito} h`}</td>
-          <td class="d" title="${esc(r.arribo)}">${r.arribo ? esc(corta(r.arribo)) : "—"}</td>
+          <td class="d" title="${esc(r.arribo)}">${r.arribo ? esc(corta(r.arribo)) : "—"}${k.corr && k.corr.arribo != null ? ' <span class="ac-corr" title="Arribo corregido">✎</span>' : ""}</td>
           <td class="d">${pu(d.puntualidad)}</td>
-          <td class="n d">${d.enCliente == null ? "—" : d.clienteCurso ? `<span class="ac-en">${d.enCliente} h · sin descargar</span>` : `${d.enCliente} h`}</td>
+          <td class="n d">${d.enCliente == null ? "—" : d.clienteCurso ? `<span class="ac-en">${d.enCliente} h · sin descargar</span>` : `${d.enCliente} h`}${k.corr && k.corr.descargado != null ? ' <span class="ac-corr" title="Descarga corregida">✎</span>' : ""}</td>
           <td class="n d">${d.enCliente == null ? "—" : `${d.desdeCita ? `<span class="des" title="Llegó antes de la cita: las horas libres corren desde la cita">desde la cita · ${d.enClienteCobro} h</span>` : ""}<b>${c.exC}</b>`}</td>
           <td class="n d">${c.diasC ? `<span class="des">${c.diasC} × ${pesos(p.estadiaDia)}${d.clienteCurso ? " · en curso" : ""}</span>${pesos(c.estadia)}` : "—"}</td>
           <td class="n"><b>${c.totalGen ? pesos(c.totalGen) : "—"}</b></td>
@@ -786,7 +833,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       filas.forEach(({ r, c, k, d }, i) => {
         const fila = ws.getRow(5 + i);
         fila.values = [k.factura || "", r.remolque, r.linea, r.cliente, r.destino, r.unidad, fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
-          r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", r.horas ?? "", c.ex, c.dias, c.demoras, +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2),
+          r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", c.horasCalc, c.ex, c.dias, c.demoras, +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2),
           d.enCliente ?? "", c.diasC, +c.estadia.toFixed(2), +c.totalGen.toFixed(2), k.estatus, k.obs || ""];
         fila.height = 20;
         for (let col = 1; col <= NC; col++) {
@@ -860,7 +907,81 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       }));
       const sw = tr.querySelector("[data-sw]");
       if (sw) sw.addEventListener("click", () => { const r = est.demoras.find((x) => x.clave === clave); guardarCaptura(clave, { revisado: !capDe(r).revisado }).then(pintar); });
+      tr.addEventListener("dblclick", (ev) => {
+        if (ev.target.closest("input,select,button,textarea")) return;
+        marcar(clave); abrirRegistro(clave);
+      });
     });
+  }
+
+  // ---- Registro completo (doble click): corregir salida / arribo / descarga
+  // "01/12/2026 02:36 p. m." ⇄ "2026-12-01T14:36" (input datetime-local)
+  const aLocal = (t) => { const ms = msTexto(t); if (ms == null) return ""; const d = new Date(ms); return `${d.getFullYear()}-${dd(d.getMonth() + 1)}-${dd(d.getDate())}T${dd(d.getHours())}:${dd(d.getMinutes())}`; };
+  const deLocal = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : ""; };
+  const CAMPOS_CORR = [["salida", "Salida de patio"], ["arribo", "Arribo a cliente"], ["descargado", "Descargado"]];
+  function cerrarRegistro() { document.querySelectorAll(".ac-modal-fondo").forEach((m) => m.remove()); }
+  function abrirRegistro(clave) {
+    const r0 = est.demoras.find((x) => x.clave === clave); if (!r0) return;
+    cerrarRegistro();
+    const k0 = capDe(r0), p = est.paramDem;
+    const borr = { corr: { ...(k0.corr || {}) }, sinAjuste: k0.sinAjuste };
+    const fondo = document.createElement("div"); fondo.className = "ac-modal-fondo ac";
+    const dato = (l, v) => `<div><label>${l}</label><b>${v ? esc(v) : "—"}</b></div>`;
+    const calcular = () => {
+      const corr = Object.keys(borr.corr).length ? borr.corr : null;
+      const prev = est.captura[clave];
+      est.captura[clave] = { ...(prev || {}), corr, sinAjuste: borr.sinAjuste };
+      const x = filaDem(r0);
+      if (prev) est.captura[clave] = prev; else delete est.captura[clave];
+      return x;
+    };
+    const pintarModal = () => {
+      const { r, c, d } = calcular(), base = filaDem({ ...r0 });
+      const kb = capDe(r0); // lo guardado
+      const orig = (f) => r0[f] || "";
+      fondo.innerHTML = `<div class="ac-modal" role="dialog" aria-modal="true" aria-label="Registro de la caja">
+        <h3>Caja ${esc(r0.remolque)}${r0.talon ? ` · talón ${esc(r0.talon)}` : ""}</h3>
+        <div class="sub">${esc(r0.destino || "Sin destino")} · <span class="ac-et ${ETAPAS_DEM[d.etapa][1]}">${ETAPAS_DEM[d.etapa][0]}</span>${r0.id ? ` · viaje ${esc(r0.id)}` : ""}</div>
+        <div class="ac-reg">
+          ${dato("Unidad", r0.unidad)}${dato("Línea", r0.linea)}${dato("Cliente", r0.cliente)}
+          ${dato("Cita", r0.cita)}${dato("Entrada a patio", r0.entrada)}${dato("Horas en patio (pegado)", r0.horas != null ? r0.horas + " h" : "")}
+          ${dato("Estatus remolque", r0.status)}${dato("Factura", kb.factura)}${dato("Estatus demora", kb.estatus)}
+        </div>
+        <div class="ac-edit"><h4>✎ Corregir fechas</h4><div class="g">
+          ${CAMPOS_CORR.map(([f, t]) => { const cambio = borr.corr[f] != null; return `<div><label>${t}</label>
+            <input type="datetime-local" data-corr="${f}" value="${aLocal(cambio ? borr.corr[f] : orig(f))}">
+            <div class="orig ${cambio ? "cambio" : ""}">${cambio ? `Corregido · original: ${esc(orig(f) || "vacío")}` : `Original: ${esc(orig(f) || "vacío")}`}</div></div>`; }).join("")}
+        </div></div>
+        ${c.anticipada ? `<label class="ac-edit" style="display:flex;gap:8px;align-items:flex-start;cursor:pointer">
+          <input type="checkbox" data-ajuste ${borr.sinAjuste ? "" : "checked"} style="margin-top:3px">
+          <span><b>Ajuste por salida anticipada</b> · llegó <b>${c.ant} h</b> antes de la cita (tolerancia ${p.tolAnticipada} h). Si está marcado, esas horas se suman a las de patio porque la caja debió esperar su cita en patio. Desmárcalo si la salida anticipada fue a petición de LW.</span></label>` : ""}
+        <div class="ac-calc">
+          <div>Horas patio a cobrar<b>${c.horasCalc} h</b>${c.suma ? `${r.horas ?? 0} + ${c.suma} anticipada` : ""}</div>
+          <div>Total patio<b>${pesos(c.total)}</b>${c.dias} día(s) + diésel</div>
+          <div>Estadía destino<b>${pesos(c.estadia)}</b>${d.enClienteCobro != null ? d.enClienteCobro + " h en cliente" : "sin arribo"}</div>
+          <div>Total<b>${pesos(c.totalGen)}</b>${c.totalGen !== base.c.totalGen ? `antes ${pesos(base.c.totalGen)}` : "sin cambio"}</div>
+        </div>
+        <div class="pie"><span class="izq">${kb.corr && est.captura[clave] && est.captura[clave].corrPor ? `Última corrección: ${esc(est.captura[clave].corrPor.nombre || "")} · ${fmtFH(est.captura[clave].corrMs)}` : "Las correcciones se guardan aparte; el pegado original no se toca."}</span>
+          ${kb.corr || kb.sinAjuste ? '<button class="ac-btn" data-quitar>Quitar correcciones</button>' : ""}
+          <button class="ac-btn" data-cerrar>Cancelar</button><button class="ac-btn cobre" data-guardar>Guardar</button></div></div>`;
+      fondo.querySelectorAll("[data-corr]").forEach((inp) => inp.addEventListener("change", () => {
+        const f = inp.dataset.corr, v = deLocal(inp.value);
+        if (!v || aLocal(r0[f]) === inp.value) delete borr.corr[f]; else borr.corr[f] = v;
+        pintarModal();
+      }));
+      const aj = fondo.querySelector("[data-ajuste]"); if (aj) aj.addEventListener("change", () => { borr.sinAjuste = !aj.checked; pintarModal(); });
+      fondo.querySelector("[data-cerrar]").addEventListener("click", cerrarRegistro);
+      const q = fondo.querySelector("[data-quitar]");
+      if (q) q.addEventListener("click", async () => { await guardarCaptura(clave, { corr: null, sinAjuste: false, corrPor: { uid, nombre: yo.nombre || "" }, corrMs: Date.now() }); cerrarRegistro(); pintar(); });
+      fondo.querySelector("[data-guardar]").addEventListener("click", async (ev) => {
+        ev.target.disabled = true; ev.target.textContent = "Guardando…";
+        await guardarCaptura(clave, { corr: Object.keys(borr.corr).length ? borr.corr : null, sinAjuste: !!borr.sinAjuste, corrPor: { uid, nombre: yo.nombre || "" }, corrMs: Date.now() });
+        cerrarRegistro(); pintar();
+      });
+    };
+    fondo.addEventListener("click", (ev) => { if (ev.target === fondo) cerrarRegistro(); });
+    pintarModal();
+    document.body.appendChild(fondo);
   }
 
   // ------------------------------------------------------------ DESPACHO
@@ -1115,6 +1236,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || !document.body.contains(raiz)) return;
+    if (document.querySelector(".ac-modal-fondo")) { cerrarRegistro(); return; }
     if (est.fullDem) { est.fullDem = false; pintar(); }
     else if (est.filaMarcada && !/INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) { est.filaMarcada = ""; cuerpo.querySelectorAll("tr.marca").forEach((t) => t.classList.remove("marca")); }
   });
