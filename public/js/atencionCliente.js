@@ -58,7 +58,8 @@
 //      ENCABEZADO FIJO (2026-12-16): en pantalla completa los filtros quedan
 //      arriba y la tabla se desplaza debajo con los títulos de columna fijos;
 //      en escritorio normal la tabla tiene su propio scroll con títulos fijos.
-//      Botones Excel + Pantalla completa (cobre) juntos a la derecha (2026-12-16).
+//      Botones Excel + Pantalla completa (cobre) juntos a la derecha (2026-12-16),
+//      con la leyenda del Excel debajo; en pantalla completa, en un solo renglón.
 // Se agrupa por "Cliente 2" (quien paga). Tránsito y En cliente no traen esa
 // columna: se toma del despacho (catálogo cliente → cliente 2 que se va
 // acumulando en atencion_cliente/clientes); si no aparece, se usa "Cliente".
@@ -424,6 +425,8 @@ function inyectarEstilos() {
 .ac tr.xl td{background:#f2f8f3}.ac td .des{display:block;color:var(--g);font-size:.7rem}
 .ac-btn.xls{background:#1d6f42;color:#fff;border-color:#1d6f42}
 .ac th.ord{cursor:pointer;user-select:none}.ac th.ord:hover{color:var(--c)}.ac th.ord.on{color:var(--c)}.ac th.ord .fl{display:inline-block;width:10px;margin-left:2px;font-size:.62rem;color:var(--oro)}
+.ac-acc{margin-left:auto;display:flex;flex-direction:column;align-items:flex-end;gap:4px;text-align:right}.ac-acc-bt{display:flex;gap:8px;justify-content:flex-end}
+.ac-card.full .ac-acc{flex-direction:row-reverse;align-items:center;gap:8px}
 .ac-full-btn{display:none}.ac-btn.ac-full-btn{background:#c0652a;border-color:#c0652a;color:#fff;font-weight:600}.ac-btn.ac-full-btn:hover{background:#a8561f;border-color:#a8561f}
 @media(min-width:900px){.ac.ancho{max-width:none;padding-left:8px;padding-right:8px}.ac-full-btn{display:inline-block}}
 .ac-card.full{position:fixed;inset:0;z-index:2000;margin:0;border-radius:0;overflow:hidden;padding:14px 18px;background:#fff;display:flex;flex-direction:column}
@@ -705,9 +708,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         ${est.ignoradosDem ? `<span class="ac-sub" title="Registros de Pendientes sin descargar cuyo estatus ya no es patio, tránsito ni arribo (p. ej. PROGRAMADO EXPORTACION de 2023).">· ${est.ignoradosDem} registro${est.ignoradosDem === 1 ? "" : "s"} viejo${est.ignoradosDem === 1 ? "" : "s"} de Pendientes ignorado${est.ignoradosDem === 1 ? "" : "s"}</span>` : ""}</div>
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Etapa</span>${chipE("todas", "Todas", todas.length)}${chipE("patio", "En patio", porEtapa("patio").length)}${chipE("transito", "En tránsito", porEtapa("transito").length)}${chipE("cliente", "En cliente", porEtapa("cliente").length)}${chipE("descargada", "Descargadas", porEtapa("descargada").length)}</div>
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Cobro</span>${chip("todas", "Todas")}${chip("revisadas", "Revisadas sin factura")}${chip("pendientes", "Pendientes de revisar")}${chip("facturadas", "Facturadas")}
-        <span class="ac-sub" style="margin-left:auto">El Excel descarga solo las revisadas sin factura (renglones en verde).</span>
-        <button class="ac-btn xls" data-xls ${est.demoras.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${est.demoras.filter(paraExcel).length})</button>
+        <div class="ac-acc"><div class="ac-acc-bt"><button class="ac-btn xls" data-xls ${est.demoras.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${est.demoras.filter(paraExcel).length})</button>
         <button class="ac-btn ac-full-btn" data-full>${est.fullDem ? "✕ Cerrar pantalla completa" : "⤢ Pantalla completa"}</button></div>
+        <span class="ac-sub">El Excel descarga solo las revisadas sin factura (renglones en verde).</span></div></div>
       <div class="ac-scroll"><table class="ac-dem">
         <thead><tr class="grp"><th colspan="7"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
         <tr>${COLS_DEM.map(([id, t, n, cl]) => `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr></thead>
