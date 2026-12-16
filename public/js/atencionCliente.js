@@ -58,6 +58,7 @@
 //      ENCABEZADO FIJO (2026-12-16): en pantalla completa los filtros quedan
 //      arriba y la tabla se desplaza debajo con los títulos de columna fijos;
 //      en escritorio normal la tabla tiene su propio scroll con títulos fijos.
+//      Botones Excel + Pantalla completa (cobre) juntos a la derecha (2026-12-16).
 // Se agrupa por "Cliente 2" (quien paga). Tránsito y En cliente no traen esa
 // columna: se toma del despacho (catálogo cliente → cliente 2 que se va
 // acumulando en atencion_cliente/clientes); si no aparece, se usa "Cliente".
@@ -423,7 +424,7 @@ function inyectarEstilos() {
 .ac tr.xl td{background:#f2f8f3}.ac td .des{display:block;color:var(--g);font-size:.7rem}
 .ac-btn.xls{background:#1d6f42;color:#fff;border-color:#1d6f42}
 .ac th.ord{cursor:pointer;user-select:none}.ac th.ord:hover{color:var(--c)}.ac th.ord.on{color:var(--c)}.ac th.ord .fl{display:inline-block;width:10px;margin-left:2px;font-size:.62rem;color:var(--oro)}
-.ac-full-btn{display:none}
+.ac-full-btn{display:none}.ac-btn.ac-full-btn{background:#c0652a;border-color:#c0652a;color:#fff;font-weight:600}.ac-btn.ac-full-btn:hover{background:#a8561f;border-color:#a8561f}
 @media(min-width:900px){.ac.ancho{max-width:none;padding-left:8px;padding-right:8px}.ac-full-btn{display:inline-block}}
 .ac-card.full{position:fixed;inset:0;z-index:2000;margin:0;border-radius:0;overflow:hidden;padding:14px 18px;background:#fff;display:flex;flex-direction:column}
 .ac-card.full>.ac-filtro{flex:none}
@@ -664,8 +665,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div><label>Precio diésel ($/litro)</label><input type="number" min="0" step="0.01" data-par="precioDiesel" value="${p.precioDiesel}"></div>
       <div class="ac-par-sep"></div>
       <div><label>Horas libres (descarga)</label><input type="number" min="0" step="1" data-par="horasLibresDesc" value="${p.horasLibresDesc}"></div>
-      <div><label>Estadía destino ($ por cada 24 h)</label><input type="number" min="0" step="0.01" data-par="estadiaDia" value="${p.estadiaDia}"></div>
-      <button class="ac-btn xls" data-xls ${xs.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${xs.filter(paraExcel).length})</button></div>`;
+      <div><label>Estadía destino ($ por cada 24 h)</label><input type="number" min="0" step="0.01" data-par="estadiaDia" value="${p.estadiaDia}"></div></div>`;
     const nTerm = Object.keys(est.viajes).length, mt = est.meta.demorasTerm;
     const cajas = cajaPegado("demoras").replace("Último pegado:", "Pendientes: último pegado").replace("y pégala aquí.", `y pégala aquí. Pendientes reemplaza a los pendientes; Terminados se va acumulando. Solo cuentan citas del <b>${CORTE_CITA_TXT}</b> en adelante.`)
       .replace(/(<textarea)/, `<span class="ac-sub" style="display:block;margin-top:2px">Terminados guardados: ${nTerm}${mt && mt.importadoMs ? ` · último pegado ${fmtFH(mt.importadoMs)}${mt.importadoPor && mt.importadoPor.nombre ? " por " + esc(mt.importadoPor.nombre) : ""}` : ""}</span>$1`);
@@ -706,7 +706,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Etapa</span>${chipE("todas", "Todas", todas.length)}${chipE("patio", "En patio", porEtapa("patio").length)}${chipE("transito", "En tránsito", porEtapa("transito").length)}${chipE("cliente", "En cliente", porEtapa("cliente").length)}${chipE("descargada", "Descargadas", porEtapa("descargada").length)}</div>
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Cobro</span>${chip("todas", "Todas")}${chip("revisadas", "Revisadas sin factura")}${chip("pendientes", "Pendientes de revisar")}${chip("facturadas", "Facturadas")}
         <span class="ac-sub" style="margin-left:auto">El Excel descarga solo las revisadas sin factura (renglones en verde).</span>
-        ${est.fullDem ? `<button class="ac-btn xls" data-xls ${est.demoras.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${est.demoras.filter(paraExcel).length})</button>` : ""}
+        <button class="ac-btn xls" data-xls ${est.demoras.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${est.demoras.filter(paraExcel).length})</button>
         <button class="ac-btn ac-full-btn" data-full>${est.fullDem ? "✕ Cerrar pantalla completa" : "⤢ Pantalla completa"}</button></div>
       <div class="ac-scroll"><table class="ac-dem">
         <thead><tr class="grp"><th colspan="7"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
