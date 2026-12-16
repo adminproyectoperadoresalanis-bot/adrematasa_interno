@@ -55,6 +55,9 @@
 //      Clic en una fila la deja MARCADA como guía (una a la vez, solo en esta
 //      pantalla, no se guarda). Clic otra vez o Esc la quita; capturar en una
 //      fila la marca. Sobrevive a ordenar, filtrar y pantalla completa.
+//      ENCABEZADO FIJO (2026-12-16): en pantalla completa los filtros quedan
+//      arriba y la tabla se desplaza debajo con los títulos de columna fijos;
+//      en escritorio normal la tabla tiene su propio scroll con títulos fijos.
 // Se agrupa por "Cliente 2" (quien paga). Tránsito y En cliente no traen esa
 // columna: se toma del despacho (catálogo cliente → cliente 2 que se va
 // acumulando en atencion_cliente/clientes); si no aparece, se usa "Cliente".
@@ -422,8 +425,13 @@ function inyectarEstilos() {
 .ac th.ord{cursor:pointer;user-select:none}.ac th.ord:hover{color:var(--c)}.ac th.ord.on{color:var(--c)}.ac th.ord .fl{display:inline-block;width:10px;margin-left:2px;font-size:.62rem;color:var(--oro)}
 .ac-full-btn{display:none}
 @media(min-width:900px){.ac.ancho{max-width:none;padding-left:8px;padding-right:8px}.ac-full-btn{display:inline-block}}
-.ac-card.full{position:fixed;inset:0;z-index:2000;margin:0;border-radius:0;overflow:auto;padding:14px 18px;background:#fff}
-.ac-card.full .ac-scroll{overflow:visible}.ac-card.full table{min-width:0!important}.ac-card.full td{white-space:nowrap}
+.ac-card.full{position:fixed;inset:0;z-index:2000;margin:0;border-radius:0;overflow:hidden;padding:14px 18px;background:#fff;display:flex;flex-direction:column}
+.ac-card.full>.ac-filtro{flex:none}
+.ac-card.full .ac-scroll{flex:1;min-height:0;overflow:auto}
+.ac table.ac-dem{border-collapse:separate;border-spacing:0}
+.ac-dem thead{position:sticky;top:0;z-index:3}
+.ac-dem thead th{background:#fff}.ac-dem thead tr+tr th{box-shadow:inset 0 -1px 0 var(--b)}.ac-dem thead tr+tr th.d{background:#f6f9fc}
+@media(min-width:900px){.ac-card:not(.full) .ac-scroll:has(.ac-dem){max-height:calc(100vh - 140px);overflow:auto}}.ac-card.full table{min-width:0!important}.ac-card.full td{white-space:nowrap}
 .ac-dem td{white-space:nowrap}.ac-dem td.dst{white-space:normal;min-width:130px}
 .ac-dem .ac-in{width:80px}.ac-dem .ac-in.obs{width:140px}
 .ac-dem{font-size:.77rem}.ac-dem th{white-space:normal;vertical-align:bottom;min-width:0}.ac-dem td{padding:5px 5px}.ac-dem .ac-sel{width:auto}
@@ -701,9 +709,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         ${est.fullDem ? `<button class="ac-btn xls" data-xls ${est.demoras.filter(paraExcel).length ? "" : "disabled"}>⬇ Excel (${est.demoras.filter(paraExcel).length})</button>` : ""}
         <button class="ac-btn ac-full-btn" data-full>${est.fullDem ? "✕ Cerrar pantalla completa" : "⤢ Pantalla completa"}</button></div>
       <div class="ac-scroll"><table class="ac-dem">
-        <tr class="grp"><th colspan="7"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
-        <tr>${COLS_DEM.map(([id, t, n, cl]) => `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr>
-        ${ver.map(({ r, c, k, d }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
+        <thead><tr class="grp"><th colspan="7"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
+        <tr>${COLS_DEM.map(([id, t, n, cl]) => `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr></thead>
+        <tbody>${ver.map(({ r, c, k, d }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
           <td><input class="ac-in" data-cap="factura" value="${esc(k.factura)}" placeholder="Capturar…"></td>
           <td><button class="ac-sw ${k.revisado ? "on" : ""}" data-sw aria-label="Revisado"><i></i></button></td>
           <td>${r.talon ? esc(r.talon) : '<span class="ac-sub">—</span>'}</td>
@@ -725,7 +733,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td class="n"><b>${c.totalGen ? pesos(c.totalGen) : "—"}</b></td>
           <td><select class="ac-sel ${k.estatus === ESTATUS_DEMORA[1] ? "re" : ""}" data-cap="estatus">${ESTATUS_DEMORA.map((e) => `<option ${e === k.estatus ? "selected" : ""}>${e}</option>`).join("")}</select></td>
           <td><input class="ac-in obs" data-cap="obs" value="${esc(k.obs)}" placeholder="Escribir…"></td></tr>`).join("")}
-        <tr><td colspan="14"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr>
+        <tr><td colspan="14"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr></tbody>
       </table></div></div>`;
   }
   function cargarExcelJS() {
