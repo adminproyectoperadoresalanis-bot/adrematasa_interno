@@ -76,7 +76,7 @@
 // pegado (texto tal cual) para que todo el equipo vea lo mismo.
 // Quién la ve: tabla de accesos por área (Configuración › Acceso a Utilidades).
 import { db } from "./firebase-config.js";
-import { doc, getDoc, setDoc, serverTimestamp, collection, getDocs } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
+import { doc, getDoc, setDoc, serverTimestamp, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
 import { LOGO_ALANIS } from "./comercialLogo.js";
 
 const COL = "atencion_cliente";
@@ -495,9 +495,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   async function cargar() {
     try {
       const ids = ["despacho", "transito", "cliente", "clientes", "paradas", "demoras", "demorasCaptura", "demorasParametros", "demorasViajes"];
-      const [snaps, ords] = await Promise.all([Promise.all(ids.map((id) => getDoc(doc(db, COL, id)))),
-        getDocs(collection(db, COL_ORDENES)).catch((e) => { console.warn("ordenes_lw: no se pudo leer", e); return null; })]);
-      est.ordenes = {}; if (ords) ords.forEach((d) => { est.ordenes[d.id] = d.data(); });
+      const snaps = await Promise.all(ids.map((id) => getDoc(doc(db, COL, id))));
+      escucharOrdenes();
       snaps.forEach((s, k) => {
         const d = s.exists() ? s.data() : null; if (!d) return;
         if (ids[k] === "clientes") est.mapaClientes = d.mapa || {};
@@ -514,6 +513,23 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       return;
     }
     pintar();
+  }
+  // Órdenes LW en vivo: cuando la macro de Outlook guarda una, Demoras LW se actualiza solo.
+  let quitarOrdenes = null;
+  function escucharOrdenes() {
+    if (quitarOrdenes) return;
+    quitarOrdenes = onSnapshot(collection(db, COL_ORDENES), (q) => {
+      if (!document.body.contains(raiz)) { quitarOrdenes(); quitarOrdenes = null; return; }
+      const m = {}; q.forEach((d) => { m[d.id] = d.data(); });
+      est.ordenes = m;
+      if (est.tab !== "demoras") return;
+      // No se repinta mientras escriben en la tabla o con el registro abierto (se toma al siguiente cambio).
+      const enCampo = /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "") && raiz.contains(document.activeElement);
+      if (enCampo || document.querySelector(".ac-modal-fondo")) { est.ordenesPendientes = true; return; }
+      const y = window.scrollY, sc = cuerpo.querySelector(".ac-scroll"), sx = sc ? [sc.scrollTop, sc.scrollLeft] : null;
+      pintar();
+      window.scrollTo(0, y); const sc2 = cuerpo.querySelector(".ac-scroll"); if (sc2 && sx) { sc2.scrollTop = sx[0]; sc2.scrollLeft = sx[1]; }
+    }, (e) => console.warn("ordenes_lw: no se pudo escuchar", e));
   }
   function recalcular() {
     est.despacho = (est.textos.despacho && modeloDespacho(est.textos.despacho)) || [];
@@ -957,7 +973,10 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   const aLocal = (t) => { const ms = msTexto(t); if (ms == null) return ""; const d = new Date(ms); return `${d.getFullYear()}-${dd(d.getMonth() + 1)}-${dd(d.getDate())}T${dd(d.getHours())}:${dd(d.getMinutes())}`; };
   const deLocal = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : ""; };
   const CAMPOS_CORR = [["salida", "Salida de patio"], ["arribo", "Arribo a cliente"], ["descargado", "Descargado"]];
-  function cerrarRegistro() { document.querySelectorAll(".ac-modal-fondo").forEach((m) => m.remove()); }
+  function cerrarRegistro() {
+    document.querySelectorAll(".ac-modal-fondo").forEach((m) => m.remove());
+    if (est.ordenesPendientes) { est.ordenesPendientes = false; pintar(); }
+  }
   function abrirRegistro(clave) {
     const r0 = est.demoras.find((x) => x.clave === clave); if (!r0) return;
     cerrarRegistro();
