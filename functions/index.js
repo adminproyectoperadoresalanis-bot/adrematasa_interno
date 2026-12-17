@@ -800,3 +800,6 @@ Object.assign(exports, require("./correccionNomina"));
 
 // Directorio de empleados para "Cubrir falta de" (2026-11-20)
 Object.assign(exports, require("./directorioEmpleados"));
+
+// Órdenes LW desde Outlook (2026-12-17)
+exports.recibirCorreoLW = require("./correoLW.cjs").recibirCorreoLW;

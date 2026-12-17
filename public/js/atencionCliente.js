@@ -76,10 +76,12 @@
 // pegado (texto tal cual) para que todo el equipo vea lo mismo.
 // Quién la ve: tabla de accesos por área (Configuración › Acceso a Utilidades).
 import { db } from "./firebase-config.js";
-import { doc, getDoc, setDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
+import { doc, getDoc, setDoc, serverTimestamp, collection, getDocs } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
 import { LOGO_ALANIS } from "./comercialLogo.js";
 
 const COL = "atencion_cliente";
+// Órdenes de LW capturadas desde Outlook (macro CapturaOrdenesLW). Un documento por caja: id = remolque_aaaammdd (fecha de cita).
+const COL_ORDENES = "ordenes_lw";
 const HORAS_LIBRES_CLIENTE = 48;   // estadía cobrable después de esto
 const VEL_KMH = 55;                // velocidad promedio para ETA
 const DESCANSO_CADA_H = 5;         // 1 h de descanso por cada 5 h de manejo
@@ -475,7 +477,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     tab: "resumen", textos: {}, meta: {}, mapaClientes: {}, paradas: {},
     despacho: [], transito: [], cliente: [],
     filtroDesp: null, clienteDesp: null, clienteTr: "", clienteRes: null,
-    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", etapaDem: "todas", mesDem: "", filaMarcada: "", viajes: {}, ignoradosDem: 0, antesDem: 0, ordenDem: { col: "", dir: 1 }, fullDem: false
+    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", etapaDem: "todas", mesDem: "", filaMarcada: "", viajes: {}, ordenes: {}, ignoradosDem: 0, antesDem: 0, ordenDem: { col: "", dir: 1 }, fullDem: false
   };
   contenedor.innerHTML = `<div class="ac"><h2>Atención al Cliente</h2>
     <div class="ac-tabs">
@@ -493,7 +495,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   async function cargar() {
     try {
       const ids = ["despacho", "transito", "cliente", "clientes", "paradas", "demoras", "demorasCaptura", "demorasParametros", "demorasViajes"];
-      const snaps = await Promise.all(ids.map((id) => getDoc(doc(db, COL, id))));
+      const [snaps, ords] = await Promise.all([Promise.all(ids.map((id) => getDoc(doc(db, COL, id)))),
+        getDocs(collection(db, COL_ORDENES)).catch((e) => { console.warn("ordenes_lw: no se pudo leer", e); return null; })]);
+      est.ordenes = {}; if (ords) ords.forEach((d) => { est.ordenes[d.id] = d.data(); });
       snaps.forEach((s, k) => {
         const d = s.exists() ? s.data() : null; if (!d) return;
         if (ids[k] === "clientes") est.mapaClientes = d.mapa || {};
@@ -635,7 +639,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       await setDoc(doc(db, COL, "demorasParametros"), { mapa: est.paramDem, importadoMs: Date.now(), importadoPor: { uid, nombre: yo.nombre || "" } });
     } catch (e) { alertaSuave("No se pudieron guardar los parámetros: " + e.message); }
   }
-  const COLS_DEM = [["factura", "No. factura"], ["revisado", "Revisado"], ["talon", "Talón"], ["remolque", "Remolque"], ["unidad", "Unidad"], ["destino", "Destino"], ["etapa", "Etapa"],
+  const COLS_DEM = [["factura", "No. factura"], ["revisado", "Revisado"], ["talon", "Talón"], ["remolque", "Remolque"], ["unidad", "Unidad"], ["destino", "Destino"], ["orden", "Orden LW"], ["clienteDest", "Cliente destino"], ["etapa", "Etapa"],
     ["cita", "Cita"], ["entrada", "Entrada"], ["salida", "Salida"], ["horas", "Horas patio", 1], ["ex", "Horas a facturar", 1], ["demoras", "Demoras", 1], ["diesel", "Diésel", 1], ["total", "Total patio", 1],
     ["transito", "Tránsito", 1, "d"], ["arribo", "Arribo", 0, "d"], ["puntualidad", "Puntualidad", 0, "d"], ["encliente", "En cliente", 1, "d"], ["exC", "Horas a cobrar", 1, "d"], ["estadia", "Estadía", 1, "d"],
     ["totalGen", "Total", 1], ["estatus", "Estatus"], ["obs", "Observaciones"]];
@@ -660,6 +664,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       case "remolque": return num(r.remolque) ?? r.remolque;
       case "unidad": return num(r.unidad) ?? (r.unidad ? r.unidad : -1);
       case "destino": return norm(r.destino);
+      case "orden": return x.ord ? String(x.ord.o.orden || "") : "";
+      case "clienteDest": return norm(clienteOrden(x.ord && x.ord.o));
       case "cita": return msTexto(r.cita) ?? 0;
       case "entrada": return msTexto(r.entrada) ?? 0;
       case "salida": return msTexto(r.salida) ?? 9e15;
@@ -689,6 +695,32 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     }
     return r;
   }
+  // Orden LW de la caja: misma llave remolque + día de cita; si no, el mismo remolque con cita a ±3 días ("por revisar").
+  const diaClave = (ms) => { const d = new Date(ms); return `${d.getFullYear()}${dd(d.getMonth() + 1)}${dd(d.getDate())}`; };
+  const remNorm = (x) => String(x || "").trim().replace(/^0+/, "");
+  function ordenDe(r) {
+    const cita = msTexto(r.cita), rem = remNorm(r.remolque); if (!rem) return null;
+    if (cita == null) {
+      // Caja en patio sin cita en Adrematasa: la orden del correo con cita después de su entrada (la más próxima).
+      const ent = msTexto(r.entrada); if (ent == null || r.salida) return null;
+      let prox = null;
+      Object.entries(est.ordenes).forEach(([oid, o]) => {
+        const mc = msTexto(o.cita || o.fechaCita);
+        if (remNorm(o.remolque) === rem && mc != null && mc >= ent - 864e5 && (!prox || mc < prox.mc)) prox = { id: oid, o, mc };
+      });
+      return prox ? { id: prox.id, o: prox.o, estado: "sincita" } : null;
+    }
+    const id = `${rem}_${diaClave(cita)}`;
+    if (est.ordenes[id]) return { id, o: est.ordenes[id], estado: "ok" };
+    let mejor = null;
+    Object.entries(est.ordenes).forEach(([oid, o]) => {
+      if (remNorm(o.remolque) !== rem) return;
+      const mc = msTexto(o.cita || o.fechaCita); if (mc == null) return;
+      const dif = Math.abs(mc - cita); if (dif <= 3 * 864e5 && (!mejor || dif < mejor.dif)) mejor = { id: oid, o, dif };
+    });
+    return mejor ? { id: mejor.id, o: mejor.o, estado: "rev" } : null;
+  }
+  const clienteOrden = (o) => (o && (o.clienteFactura || o.clienteCorreo)) || "";
   function filaDem(r0) {
     const p = est.paramDem, k = capDe(r0), r = conCorrecciones(r0, k.corr);
     const d = destinoDemora(r, est.meta.demoras && est.meta.demoras.importadoMs);
@@ -700,7 +732,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     const base = calcularDemora(r, p);
     const c = suma ? calcularDemora({ ...r, horas: (r.horas ?? 0) + suma }, p) : base;
     const e = calcularEstadia(d, p);
-    return { r, k, d, c: { ...c, ...e, totalGen: c.total + e.estadia, ant, anticipada, suma, horasCalc: (r.horas ?? 0) + suma, recuperado: c.total - base.total } };
+    const ord = ordenDe(r);
+    return { r, k, d, ord, c: { ...c, ...e, totalGen: c.total + e.estadia, ant, anticipada, suma, horasCalc: (r.horas ?? 0) + suma, recuperado: c.total - base.total } };
   }
   const paraExcel = (r) => { const c = capDe(r); return c.revisado && !String(c.factura).trim(); };
   function vistaDemoras() {
@@ -751,6 +784,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       </div>
       <div class="ac-card ${est.fullDem ? "full" : ""}" data-card-dem>
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Mes</span><select class="ac-btn" data-mes-dem><option value="">Todos los meses</option>${meses.map((m) => `<option value="${m}" ${m === est.mesDem ? "selected" : ""}>${mesTxt(m)}</option>`).join("")}</select>
+        ${(() => { const usadas = new Set(todas.map((x) => x.ord && x.ord.id).filter(Boolean)); const sin = Object.entries(est.ordenes).filter(([id, o]) => !usadas.has(id) && (msTexto(o.cita || o.fechaCita) ?? 0) >= CORTE_CITA && (!est.mesDem || mesDe(o.cita || o.fechaCita) === est.mesDem));
+          const nOrd = todas.filter((x) => x.ord).length;
+          return `<span class="ac-sub" title="Órdenes de LW capturadas desde Outlook">· Órdenes LW: ${nOrd} de ${todas.length} cajas vinculadas</span>${sin.length ? `<span class="ac-sub" style="color:var(--wa)" title="${esc(sin.map(([, o]) => `${o.remolque} · OC ${o.orden} · cita ${o.cita || o.fechaCita}`).join("\n"))}">· ${sin.length} orden${sin.length === 1 ? "" : "es"} sin viaje todavía</span>` : ""}`; })()}
         ${est.antesDem ? `<span class="ac-sub">· ${est.antesDem} con cita antes del ${CORTE_CITA_TXT} fuera</span>` : ""}
         ${est.ignoradosDem ? `<span class="ac-sub" title="Registros de Pendientes sin descargar cuyo estatus ya no es patio, tránsito ni arribo (p. ej. PROGRAMADO EXPORTACION de 2023).">· ${est.ignoradosDem} registro${est.ignoradosDem === 1 ? "" : "s"} viejo${est.ignoradosDem === 1 ? "" : "s"} de Pendientes ignorado${est.ignoradosDem === 1 ? "" : "s"}</span>` : ""}</div>
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Etapa</span>${chipE("todas", "Todas", todas.length)}${chipE("patio", "En patio", porEtapa("patio").length)}${chipE("transito", "En tránsito", porEtapa("transito").length)}${chipE("cliente", "En cliente", porEtapa("cliente").length)}${chipE("descargada", "Descargadas", porEtapa("descargada").length)}${chipE("anticipada", "Salida anticipada", todas.filter((x) => x.c.anticipada).length)}</div>
@@ -759,14 +795,16 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         <button class="ac-btn ac-full-btn" data-full>${est.fullDem ? "✕ Cerrar pantalla completa" : "⤢ Pantalla completa"}</button></div>
         <span class="ac-sub">El Excel descarga solo las revisadas sin factura (renglones en verde).</span></div></div>
       <div class="ac-scroll"><table class="ac-dem">
-        <thead><tr class="grp"><th colspan="7"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
+        <thead><tr class="grp"><th colspan="9"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
         <tr>${COLS_DEM.map(([id, t, n, cl]) => `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr></thead>
-        <tbody>${ver.map(({ r, c, k, d }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
+        <tbody>${ver.map(({ r, c, k, d, ord }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
           <td><input class="ac-in" data-cap="factura" value="${esc(k.factura)}" placeholder="Capturar…"></td>
           <td><button class="ac-sw ${k.revisado ? "on" : ""}" data-sw aria-label="Revisado"><i></i></button></td>
           <td>${r.talon ? esc(r.talon) : '<span class="ac-sub">—</span>'}</td>
           <td><b>${esc(r.remolque)}</b>${r.cliente && !/lamb/i.test(r.cliente) ? `<span class="des">${esc(r.cliente)}</span>` : ""}</td>
           <td>${esc(r.unidad)}</td><td class="dst">${esc(r.destino || "—")}</td>
+          <td>${ord ? `<b>${esc(ord.o.orden || "—")}</b>${ord.estado === "rev" ? `<span class="des ac-ant" title="La cita del correo no es la misma que la de Adrematasa (¿se reagendó?)">por revisar · cita correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ord.estado === "sincita" ? `<span class="des" title="Adrematasa todavía no trae cita; se tomó la del correo">cita del correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ""}` : '<span class="ac-sub">Sin correo</span>'}</td>
+          <td class="dst">${ord ? esc(clienteOrden(ord.o) || "—") : '<span class="ac-sub">—</span>'}</td>
           <td><span class="ac-et ${ETAPAS_DEM[d.etapa][1]}">${ETAPAS_DEM[d.etapa][0]}</span></td>
           <td title="${esc(r.cita)}">${esc(r.cita ? corta(r.cita) : "—")}</td>
           <td title="${esc(r.entrada)}">${esc(corta(r.entrada))}</td><td title="${esc(r.salida)}">${r.salida ? esc(corta(r.salida)) : '<span class="ac-sub">En patio</span>'}</td>
@@ -783,7 +821,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td class="n"><b>${c.totalGen ? pesos(c.totalGen) : "—"}</b></td>
           <td><select class="ac-sel ${k.estatus === ESTATUS_DEMORA[1] ? "re" : ""}" data-cap="estatus">${ESTATUS_DEMORA.map((e) => `<option ${e === k.estatus ? "selected" : ""}>${e}</option>`).join("")}</select></td>
           <td><input class="ac-in obs" data-cap="obs" value="${esc(k.obs)}" placeholder="Escribir…"></td></tr>`).join("")}
-        <tr><td colspan="14"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr></tbody>
+        <tr><td colspan="16"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr></tbody>
       </table></div></div>`;
   }
   function cargarExcelJS() {
@@ -808,9 +846,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       const wb = new ExcelJS.Workbook(); wb.creator = "ADREMATASA Interno";
       const ws = wb.addWorksheet("Demoras LW", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
         pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 1 } });
-      const enc = ["No. factura", "Remolque", "Línea", "Cliente", "Destino", "Unidad", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total patio", "Horas en cliente", "Días estadía", "Estadía destino", "Total", "Estatus", "Observaciones"];
+      const enc = ["No. factura", "Remolque", "Orden LW", "Cliente destino", "Destino", "Unidad", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total patio", "Horas en cliente", "Días estadía", "Estadía destino", "Total", "Estatus", "Observaciones"];
       const NC = enc.length; // 22
-      ws.columns = [13, 10, 8, 15, 26, 8, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 10, 9, 14, 15, 19, 30].map((w) => ({ width: w }));
+      ws.columns = [13, 10, 11, 30, 26, 8, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 10, 9, 14, 15, 19, 30].map((w) => ({ width: w }));
       const h = new Date();
       ws.mergeCells("A1:I1"); ws.getCell("A1").value = "Demoras Lamb Weston";
       ws.getCell("A1").font = { size: 16, bold: true, color: { argb: CAFE } };
@@ -830,9 +868,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         c.border = { bottom: { style: "medium", color: { argb: ORO } } };
       });
       const CENTRO = [1, 2, 3, 6, 7, 10, 11, 12, 17, 18], DER = [13, 14, 15, 16, 19, 20], PESOS = [13, 15, 16, 19, 20];
-      filas.forEach(({ r, c, k, d }, i) => {
+      filas.forEach(({ r, c, k, d, ord }, i) => {
         const fila = ws.getRow(5 + i);
-        fila.values = [k.factura || "", r.remolque, r.linea, r.cliente, r.destino, r.unidad, fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
+        fila.values = [k.factura || "", r.remolque, ord ? (num(ord.o.orden) ?? ord.o.orden) : "", clienteOrden(ord && ord.o), r.destino, r.unidad, fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
           r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", c.horasCalc, c.ex, c.dias, c.demoras, +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2),
           d.enCliente ?? "", c.diasC, +c.estadia.toFixed(2), +c.totalGen.toFixed(2), k.estatus, k.obs || ""];
         fila.height = 20;
@@ -936,7 +974,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       return x;
     };
     const pintarModal = () => {
-      const { r, c, d } = calcular(), base = filaDem({ ...r0 });
+      const { r, c, d, ord } = calcular(), base = filaDem({ ...r0 });
       const kb = capDe(r0); // lo guardado
       const orig = (f) => r0[f] || "";
       fondo.innerHTML = `<div class="ac-modal" role="dialog" aria-modal="true" aria-label="Registro de la caja">
@@ -946,6 +984,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           ${dato("Unidad", r0.unidad)}${dato("Línea", r0.linea)}${dato("Cliente", r0.cliente)}
           ${dato("Cita", r0.cita)}${dato("Entrada a patio", r0.entrada)}${dato("Horas en patio (pegado)", r0.horas != null ? r0.horas + " h" : "")}
           ${dato("Estatus remolque", r0.status)}${dato("Factura", kb.factura)}${dato("Estatus demora", kb.estatus)}
+          ${ord ? `${dato("Orden LW" + (ord.estado === "rev" ? " (por revisar)" : ""), ord.o.orden)}${dato("Cliente destino", clienteOrden(ord.o))}${dato("Cita / folio del correo", `${ord.o.cita || ord.o.fechaCita || ""}${ord.o.folioCita ? " · folio " + ord.o.folioCita : ""}`)}` : dato("Orden LW", "Sin correo capturado")}
         </div>
         <div class="ac-edit"><h4>✎ Corregir fechas</h4><div class="g">
           ${CAMPOS_CORR.map(([f, t]) => { const cambio = borr.corr[f] != null; return `<div><label>${t}</label>
