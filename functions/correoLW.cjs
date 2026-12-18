@@ -2,7 +2,7 @@
 // PROYECTO: ADREMATASA INTERNO  (Codespace: adrematasa_interno)
 // RUTA:     /workspaces/adrematasa_interno/functions/correoLW.cjs
 // ##########################################################################
-// Cloud Function recibirCorreoLW (2026-12-17).
+// Cloud Function recibirCorreoLW (2026-12-17, v3: ancla por número de orden).
 // La llama la macro de Outlook CapturaOrdenesLW (Atención al Cliente) con el
 // correo de Lamb Weston seleccionado: asunto, cuerpo y PDFs en base64.
 // Igual que la captura de McCain: la PC no guarda contraseña de Firebase,
@@ -30,10 +30,12 @@ const limpia = (t) => String(t || "").replace(/\u00a0/g, " ").replace(/\s+/g, " 
 
 // "CLIENTE: AXIONLOG   OC 425051, ..." → "AXIONLOG"
 function clienteDeAsunto(asunto, cuerpo) {
-  const m = /CLIENTE\s*:\s*([A-Z0-9ÁÉÍÓÚÑ&.\- ]+?)\s+(?:O\.?\s*C\b|\/|$)/i.exec(limpia(asunto));
+  const m = /CLIENTE\s*[:;]\s*([A-Z0-9ÁÉÍÓÚÑ&.\- ]+?)\s+(?:O\.?\s*C\b|\/|$)/i.exec(limpia(asunto));
   if (m) return m[1].trim();
-  const b = /cliente\s+([A-Za-zÁÉÍÓÚÑáéíóúñ&. ]+?)\s*,/i.exec(cuerpo);
-  return b ? b[1].trim() : "";
+  // "en Tepeji, cliente Costco acorde solicitud, ..." → "Costco" (máx. 3 palabras, sin "acorde/según/les...")
+  const b = /cliente\s+([A-Za-zÁÉÍÓÚÑáéíóúñ&. ]+?)\s*[,;.]/i.exec(cuerpo);
+  if (!b) return "";
+  return b[1].split(/\s+(?:acorde|seg[uú]n|conforme|les|de\s+acuerdo|para|con)\b/i)[0].trim().split(/\s+/).slice(0, 3).join(" ");
 }
 
 // Fecha de cita del renglón: "16 DE DICIEMBRE" (año del correo; si el mes ya
@@ -85,16 +87,17 @@ function datosFactura(texto) {
   const lineas = String(texto || "").split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
   const orden = (/ORDEN\s*:?\s*(\d{5,8})/i.exec(texto) || [])[1] || "";
   const factura = (/\bNo\.\s*(\d{9,})/.exec(texto) || [])[1] || "";
-  // Nombre = renglón en mayúsculas, de 2+ palabras, sin números ni etiquetas.
-  const esNombre = (l) => /^[A-ZÁÉÍÓÚÑ&.,' ]+$/.test(l) && l.split(" ").length >= 2 && !/:/.test(l)
-    && !/^(F A C T U R A|PERSONAS MORALES|ESTADO DE|NUESTRO|SU PEDIDO|CODIGO|CLAVE|PRECIO|NUMERO DE)/i.test(l);
-  const iV = lineas.findIndex((l) => /VENDIDO A/i.test(l));
-  const iR = lineas.findIndex((l, k) => k > iV && /^RFC\s*:/i.test(l));
+  // En el texto del PDF el bloque de VENDIDO A va justo después de "PROV: DIST:" (antes viene el de
+  // CONSIGNADO A, después de "CLAVE CLIENTE: ####"). El nombre es el primer renglón del bloque, sea de
+  // una palabra ("ICR") o de varias. No se adivina por la forma del texto: una ciudad también va en mayúsculas.
+  const etiqueta = (l) => /:|^\d/.test(l) || /^(VERSI[OÓ]N|EXPORTACI[OÓ]N|PERSONAS MORALES)/i.test(l);
+  const despues = (k) => { for (let x = k + 1; x < lineas.length && x <= k + 3; x++) if (!etiqueta(lineas[x])) return lineas[x]; return ""; };
   let vendidoA = "";
-  if (iV >= 0) {
-    const tramo = lineas.slice(iV + 1, iR > iV ? iR : iV + 25).filter(esNombre);
-    // El bloque de VENDIDO A es el que queda pegado al RFC: el último nombre antes del RFC.
-    vendidoA = (iR > iV ? tramo[tramo.length - 1] : tramo[0]) || "";
+  const iP = lineas.findIndex((l) => /^PROV\s*:/i.test(l));
+  if (iP >= 0) vendidoA = despues(iP);
+  if (!vendidoA) { // respaldo: nombre del CONSIGNADO A (suele ser la misma empresa)
+    const iC = lineas.findIndex((l) => /^CLAVE CLIENTE/i.test(l));
+    if (iC >= 0) vendidoA = despues(iC + 1);
   }
   return { orden, vendidoA, factura };
 }
@@ -104,28 +107,99 @@ async function textoPdf(base64) {
 }
 
 // Proceso completo de un correo (sin Firestore, para poder probarlo).
+// v3 (2026-12-17): ANCLA POR NÚMERO DE ORDEN. No depende de frases como
+// "LA O.C ES": toma el número de orden (ORDEN de cada factura; si una caja no
+// trae factura, los números de 6 dígitos del asunto o los que siguen a
+// "Caja ####"), lo busca en el cuerpo y lee alrededor:
+//   después del número → fecha, hora y folio de cita (hasta la siguiente caja)
+//   antes del número   → la caja, que debe coincidir con la del PDF.
 async function procesarCorreo({ asunto, cuerpo, recibidoUtc, adjuntos }) {
-  const recibido = recibidoUtc ? new Date(recibidoUtc) : new Date();
-  const cliCorreo = clienteDeAsunto(asunto, limpia(cuerpo));
-  const cajas = cajasDelCuerpo(cuerpo, new Date(recibido.getTime() - 6 * 36e5));
+  const recibido = new Date((recibidoUtc ? new Date(recibidoUtc) : new Date()).getTime() - 6 * 36e5); // hora de México
+  const t = limpia(cuerpo);
+  const cliCorreo = clienteDeAsunto(asunto, t);
+  const avisos = [];
+
+  // 1) Facturas: remolque del nombre del archivo + ORDEN / VENDIDO A del PDF.
   const facturas = {};
   for (const a of adjuntos || []) {
     const m = /FACTURA.*?\b0*(\d{3,6})\b.*\.pdf$/i.exec(a.nombre || "");
-    if (m && a.base64) facturas[m[1]] = { nombre: a.nombre, ...datosFactura(await textoPdf(a.base64)) };
+    if (m && a.base64) facturas[m[1]] = { remolque: m[1], nombre: a.nombre, ...datosFactura(await textoPdf(a.base64)) };
   }
-  const conCaja = new Set(cajas.map((c) => c.remolque));
-  // Facturas que llegan en otro correo ("ASAP mando factura caja 22038"): se pegan a la orden ya guardada.
-  const facturasSueltas = Object.entries(facturas).filter(([rem]) => !conCaja.has(rem)).map(([remolque, f]) => ({ remolque, ...f }));
-  const filas = cajas.map((c) => {
-    const f = facturas[c.remolque];
-    return {
-      ...c, cita: `${c.fechaCita} ${c.horaCita}`.trim(), clienteCorreo: cliCorreo,
+
+  // 2) Anclas: órdenes de las facturas, luego las del asunto y las que siguen a "Caja ####" en el cuerpo.
+  const anclas = new Map(); // orden → remolque del PDF (o "")
+  Object.values(facturas).forEach((f) => { if (f.orden) anclas.set(f.orden, f.remolque); });
+  [...limpia(asunto).matchAll(/\b(\d{6})\b/g)].forEach((m) => { if (!anclas.has(m[1])) anclas.set(m[1], ""); });
+  [...t.matchAll(/Caja\s*:?\s*\d{3,6}\D{0,40}?\b(\d{6})\b/gi)].forEach((m) => { if (!anclas.has(m[1])) anclas.set(m[1], ""); });
+  // Orden antes de la caja: "**427174; Caja 23025"
+  [...t.matchAll(/\b(\d{6})\b\D{0,15}Caja\s*:?\s*\d{3,6}/gi)].forEach((m) => { if (!anclas.has(m[1])) anclas.set(m[1], ""); });
+
+  // Posiciones de cada "Caja ####" y de cada número de orden (todas las veces que aparece:
+  // un correo citado repite las órdenes en su "Subject:" antes del cuerpo).
+  const cajasPos = [...t.matchAll(/Caja\s*:?\s*0*(\d{3,6})\b/gi)].map((m) => ({ i: m.index, rem: m[1] }));
+  const posDe = (o) => [...t.matchAll(new RegExp(`(?<!\\d)${o}(?!\\d)`, "g"))].map((x) => x.index);
+  const todasPos = [...anclas.keys()].flatMap((o) => posDe(o).map((i) => ({ i, o }))).sort((a, b) => a.i - b.i);
+  // Grupo de órdenes de una misma caja: "420666/ 420668/ 420672/ 420674"
+  const grupoDesde = (i0) => {
+    const g = [], re = /^[\s\/,;-]*(?:y\s+|OC\s*)?(\d{6})(?!\d)/i; let k = i0;
+    const m0 = /^\d{6}/.exec(t.slice(k)); if (!m0) return { g, fin: k };
+    g.push(m0[0]); k += 6;
+    for (let m; (m = re.exec(t.slice(k)));) { g.push(m[1]); k += m[0].length; }
+    return { g, fin: k };
+  };
+  const lecturas = [];
+  for (const [orden, remPdf] of anclas) {
+    let mejor = null;
+    for (const pos of posDe(orden)) {
+      // Inicio del grupo: retrocede si el número va después de otros ("…420668/ 420672")
+      let ini = pos; for (let m; (m = /(\d{6})[\s\/,;-]*(?:y\s+|OC\s*)?$/i.exec(t.slice(Math.max(0, ini - 14), ini))) && m[1] !== t.slice(ini, ini + 6);) { const n = ini - m[0].length; if (n < 0 || !/^\d{6}$/.test(t.slice(n, n + 6))) break; ini = n; }
+      const { g, fin } = grupoDesde(ini);
+      if (!g.includes(orden)) continue;
+      const otras = todasPos.filter((x) => !g.includes(x.o));
+      const despues = cajasPos.find((c) => c.i >= fin && c.i - fin <= 25);
+      const antes = cajasPos.filter((c) => c.i < ini && ini - c.i <= 200 && !otras.some((q) => q.i > c.i && q.i < ini)).pop();
+      const remCuerpo = despues ? despues.rem : antes ? antes.rem : "";
+      const remolque = remPdf || remCuerpo;
+      const sig = cajasPos.find((c) => c.i > fin && c.rem !== remCuerpo && c.rem !== remolque);
+      const sigOrden = otras.find((q) => q.i > fin);
+      const seg = t.slice(fin, Math.min(sig ? sig.i : t.length, sigOrden ? sigOrden.i : t.length, fin + 360));
+      const fCita = fechaCita(seg, recibido), hCita = horaCita(seg);
+      const folio = /(?:folio\s+de\s+cita|cita)\s*(?:es)?\s*[:;#]?\s*(\d{3,}(?:\s*\/\s*\d{3,})*)/i.exec(seg);
+      const puntos = (remCuerpo ? 2 : 0) + (fCita ? 2 : 0) + (folio ? 1 : 0);
+      if (!mejor || puntos > mejor.puntos) mejor = { puntos, remolque, remCuerpo, fCita, hCita, folio: folio ? folio[1].replace(/\s+/g, "") : "", grupo: g };
+    }
+    if (!mejor) { if (remPdf) avisos.push(`${remPdf}: la orden ${orden} de la factura no aparece en el cuerpo`); continue; }
+    lecturas.push({ orden, remPdf, ...mejor });
+  }
+
+  // Una fila por caja + cita; si la caja trae varias órdenes se juntan ("420666/420668/...").
+  const filas = [], usadas = new Set(), porClave = {};
+  for (const L of lecturas) {
+    if (!L.remolque) { avisos.push(`OC ${L.orden}: no encontré de qué caja es`); continue; }
+    if (L.remPdf && L.remCuerpo && L.remPdf !== L.remCuerpo) { avisos.push(`OC ${L.orden}: la factura es de la caja ${L.remPdf} pero el correo la pone en la ${L.remCuerpo} (no se guardó)`); continue; }
+    if (!L.fCita) continue; // sin fecha: si trae factura se pega a la orden ya guardada (abajo)
+    const id = `${L.remolque}_${L.fCita.slice(6, 10)}${L.fCita.slice(3, 5)}${L.fCita.slice(0, 2)}`;
+    const f = facturas[L.remolque];
+    if (porClave[id]) {
+      const x = porClave[id], ords = x.orden.split("/");
+      if (!ords.includes(L.orden)) x.orden = [...ords, L.orden].join("/");
+      if (f && f.orden === L.orden) x.ordenEnFactura = true;
+      continue;
+    }
+    usadas.add(L.remolque);
+    porClave[id] = {
+      remolque: L.remolque, orden: L.orden, fechaCita: L.fCita, horaCita: L.hCita, folioCita: L.folio,
+      cita: `${L.fCita} ${L.hCita}`.trim(), clienteCorreo: cliCorreo,
       clienteFactura: f ? f.vendidoA : "", factura: f ? f.factura : "", ordenFactura: f ? f.orden : "",
-      pdfLeido: !!(f && (f.orden || f.vendidoA)), ordenEnFactura: f ? f.orden === c.orden : false,
-      id: c.fechaCita ? `${c.remolque}_${c.fechaCita.slice(6, 10)}${c.fechaCita.slice(3, 5)}${c.fechaCita.slice(0, 2)}` : ""
+      pdfLeido: !!(f && (f.orden || f.vendidoA)), ordenEnFactura: f ? f.orden === L.orden : false, id
     };
-  });
-  return { filas, facturasSueltas };
+    filas.push(porClave[id]);
+  }
+  // Ordena las órdenes de cada caja como vienen en el correo.
+  filas.forEach((x) => { const L = lecturas.find((l) => l.remolque === x.remolque && l.grupo.length > 1); if (L) x.orden = L.grupo.filter((o) => x.orden.split("/").includes(o)).join("/"); });
+  // Facturas cuya orden no está en el cuerpo ("ASAP mando factura caja 22038"): se pegan a la orden ya guardada.
+  const facturasSueltas = Object.values(facturas).filter((f) => !usadas.has(f.remolque));
+  return { filas, facturasSueltas, avisos };
 }
 
 exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", timeoutSeconds: 120 }, async (req, res) => {
@@ -141,18 +215,22 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
     const b = req.body || {};
     if (b.prueba) { res.json({ ok: true, prueba: true, usuario }); return; }
 
-    const { filas, facturasSueltas } = await procesarCorreo(b);
+    const { filas, facturasSueltas, avisos } = await procesarCorreo(b);
     const lote = db.batch(), sinFecha = [], facturasPegadas = [];
     for (const f of facturasSueltas) {
       if (!f.orden && !f.vendidoA) continue;
       const q = await db.collection("ordenes_lw").where("remolque", "==", f.remolque).get();
-      const docs = q.docs.filter((d) => !f.orden || d.data().orden === f.orden);
-      if (docs.length !== 1) continue; // sin orden previa, o ambigua: no se adivina
+      const docs = q.docs.filter((d) => !f.orden || String(d.data().orden || "").split("/").includes(f.orden));
+      if (docs.length !== 1) { // sin orden previa, o ambigua: no se adivina
+        avisos.push(`${f.remolque}: llegó la factura (OC ${f.orden}) pero ${docs.length ? "hay varias órdenes de esa caja" : "no hay orden capturada de esa caja"}`);
+        continue;
+      }
       lote.set(docs[0].ref, { clienteFactura: f.vendidoA, factura: f.factura, ordenFactura: f.orden, pdfLeido: true,
-        ordenEnFactura: f.orden === docs[0].data().orden, facturaCapturadaPor: usuario, facturaCapturadaMs: Date.now() }, { merge: true });
+        ordenEnFactura: String(docs[0].data().orden || "").split("/").includes(f.orden), facturaCapturadaPor: usuario, facturaCapturadaMs: Date.now() }, { merge: true });
       facturasPegadas.push(`${f.remolque} | OC ${f.orden} | factura ${f.factura} | ${f.vendidoA}`);
+      const k = avisos.findIndex((x) => x.startsWith(`${f.remolque}: la orden ${f.orden} `)); if (k >= 0) avisos.splice(k, 1);
     }
-    if (!filas.length && !facturasPegadas.length) { res.json({ ok: true, ignorado: true, cajas: [] }); return; }
+    if (!filas.length && !facturasPegadas.length && !avisos.length) { res.json({ ok: true, ignorado: true, cajas: [] }); return; }
 
     filas.forEach((f) => {
       if (!f.id) { sinFecha.push(f.remolque); return; }
@@ -170,7 +248,8 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
     const resumen = guardadas.map((f) => `${f.remolque} | OC ${f.orden} | cita ${f.cita}${f.folioCita ? " | folio " + f.folioCita : ""} | ${f.clienteFactura || f.clienteCorreo || "sin cliente"}`
       + (!f.pdfLeido ? " (sin factura PDF)" : !f.ordenEnFactura ? ` (OJO: la factura dice orden ${f.ordenFactura || "?"})` : "")).join("\n")
       + (sinFecha.length ? `\nSin fecha de entrega (no se guardaron): ${sinFecha.join(", ")}` : "")
-      + (facturasPegadas.length ? `${guardadas.length ? "\n" : ""}Factura agregada a la orden ya capturada:\n${facturasPegadas.join("\n")}` : "");
+      + (facturasPegadas.length ? `${guardadas.length ? "\n" : ""}Factura agregada a la orden ya capturada:\n${facturasPegadas.join("\n")}` : "")
+      + (avisos.length ? `\nREVISAR (no se guardaron):\n${avisos.join("\n")}` : "");
     res.json({
       ok: true, usuario, sinFecha, resumen: resumen.replace(/"/g, "'"),
       cajas: filas.filter((f) => f.id).map((f) => ({ remolque: f.remolque, orden: f.orden, cita: f.cita, folio: f.folioCita,

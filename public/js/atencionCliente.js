@@ -65,6 +65,9 @@
 //      guardan en demorasCaptura[clave].corr (con quién y cuándo), sobreviven a
 //      nuevos pegados y se marcan con ✎. Si se corrige la Salida, las horas de
 //      patio se recalculan (Salida − Entrada).
+//      ORDEN Y CLIENTE (2026-12-17): en el mismo registro se corrigen también
+//      la Orden LW y el Cliente destino (corr.orden / corr.cliente). Ganan sobre
+//      lo que trajo el correo de Outlook (ordenes_lw no se toca) y se marcan con ✎.
 //      SALIDA ANTICIPADA: si la caja llegó al cliente más de N h (tolerancia,
 //      default 3) antes de la cita, esas horas se suman a las de patio, como si
 //      hubiera salido a tiempo (llegar justo a la cita). Se puede quitar por
@@ -439,7 +442,9 @@ function inyectarEstilos() {
 .ac-reg div{font-size:.8rem}.ac-reg label{display:block;color:var(--g);font-size:.7rem}.ac-reg b{font-weight:600}
 .ac-edit{background:#faf4ec;border:1px solid #ecd9c3;border-radius:10px;padding:10px 12px;margin-bottom:12px}
 .ac-edit h4{margin:0 0 8px;font-size:.85rem;color:#c0652a}.ac-edit .g{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}@media(max-width:640px){.ac-edit .g{grid-template-columns:1fr}}
-.ac-edit label{display:block;font-size:.72rem;color:var(--g);margin-bottom:3px}.ac-edit input[type=datetime-local]{width:100%;border:1px solid var(--b);border-radius:7px;padding:6px;font:inherit;font-size:.8rem}
+.ac-edit label{display:block;font-size:.72rem;color:var(--g);margin-bottom:3px}.ac-edit .g.g2{grid-template-columns:1fr 2fr}@media(max-width:640px){.ac-edit .g.g2{grid-template-columns:1fr}}
+.ac-edit input[type=text]{width:100%;box-sizing:border-box;border:1px solid var(--b);border-radius:7px;padding:6px;font:inherit;font-size:.8rem}
+.ac-edit input[type=datetime-local]{width:100%;box-sizing:border-box;min-width:0;border:1px solid var(--b);border-radius:7px;padding:6px;font:inherit;font-size:.8rem}
 .ac-edit .orig{font-size:.68rem;color:var(--g);margin-top:2px}.ac-edit .orig.cambio{color:#c0652a;font-weight:600}
 .ac-calc{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}@media(max-width:640px){.ac-calc{grid-template-columns:1fr 1fr}}
 .ac-calc div{background:#f5f3f0;border-radius:8px;padding:7px 9px;font-size:.72rem;color:var(--g)}.ac-calc b{display:block;color:var(--c);font-size:.95rem}
@@ -680,8 +685,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       case "remolque": return num(r.remolque) ?? r.remolque;
       case "unidad": return num(r.unidad) ?? (r.unidad ? r.unidad : -1);
       case "destino": return norm(r.destino);
-      case "orden": return x.ord ? String(x.ord.o.orden || "") : "";
-      case "clienteDest": return norm(clienteOrden(x.ord && x.ord.o));
+      case "orden": return String(x.ov.orden || "");
+      case "clienteDest": return norm(x.ov.cliente);
       case "cita": return msTexto(r.cita) ?? 0;
       case "entrada": return msTexto(r.entrada) ?? 0;
       case "salida": return msTexto(r.salida) ?? 9e15;
@@ -748,8 +753,10 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     const base = calcularDemora(r, p);
     const c = suma ? calcularDemora({ ...r, horas: (r.horas ?? 0) + suma }, p) : base;
     const e = calcularEstadia(d, p);
-    const ord = ordenDe(r);
-    return { r, k, d, ord, c: { ...c, ...e, totalGen: c.total + e.estadia, ant, anticipada, suma, horasCalc: (r.horas ?? 0) + suma, recuperado: c.total - base.total } };
+    const ord = ordenDe(r), cr = k.corr || {};
+    const ov = { orden: cr.orden != null ? cr.orden : (ord ? String(ord.o.orden || "") : ""), cliente: cr.cliente != null ? cr.cliente : clienteOrden(ord && ord.o),
+      ordenCorr: cr.orden != null, clienteCorr: cr.cliente != null };
+    return { r, k, d, ord, ov, c: { ...c, ...e, totalGen: c.total + e.estadia, ant, anticipada, suma, horasCalc: (r.horas ?? 0) + suma, recuperado: c.total - base.total } };
   }
   const paraExcel = (r) => { const c = capDe(r); return c.revisado && !String(c.factura).trim(); };
   function vistaDemoras() {
@@ -813,14 +820,14 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div class="ac-scroll"><table class="ac-dem">
         <thead><tr class="grp"><th colspan="9"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
         <tr>${COLS_DEM.map(([id, t, n, cl]) => `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr></thead>
-        <tbody>${ver.map(({ r, c, k, d, ord }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
+        <tbody>${ver.map(({ r, c, k, d, ord, ov }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
           <td><input class="ac-in" data-cap="factura" value="${esc(k.factura)}" placeholder="Capturar…"></td>
           <td><button class="ac-sw ${k.revisado ? "on" : ""}" data-sw aria-label="Revisado"><i></i></button></td>
           <td>${r.talon ? esc(r.talon) : '<span class="ac-sub">—</span>'}</td>
           <td><b>${esc(r.remolque)}</b>${r.cliente && !/lamb/i.test(r.cliente) ? `<span class="des">${esc(r.cliente)}</span>` : ""}</td>
           <td>${esc(r.unidad)}</td><td class="dst">${esc(r.destino || "—")}</td>
-          <td>${ord ? `<b>${esc(ord.o.orden || "—")}</b>${ord.estado === "rev" ? `<span class="des ac-ant" title="La cita del correo no es la misma que la de Adrematasa (¿se reagendó?)">por revisar · cita correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ord.estado === "sincita" ? `<span class="des" title="Adrematasa todavía no trae cita; se tomó la del correo">cita del correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ""}` : '<span class="ac-sub">Sin correo</span>'}</td>
-          <td class="dst">${ord ? esc(clienteOrden(ord.o) || "—") : '<span class="ac-sub">—</span>'}</td>
+          <td>${ov.ordenCorr ? `<b>${esc(ov.orden || "—")}</b> <span class="ac-corr" title="Orden corregida${ord && ord.o.orden ? " · correo: " + esc(ord.o.orden) : ""}">✎</span>` : ord ? `<b>${esc(ord.o.orden || "—")}</b>${ord.estado === "rev" ? `<span class="des ac-ant" title="La cita del correo no es la misma que la de Adrematasa (¿se reagendó?)">por revisar · cita correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ord.estado === "sincita" ? `<span class="des" title="Adrematasa todavía no trae cita; se tomó la del correo">cita del correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ""}` : '<span class="ac-sub">Sin correo</span>'}</td>
+          <td class="dst">${ov.cliente ? esc(ov.cliente) : '<span class="ac-sub">—</span>'}${ov.clienteCorr ? ` <span class="ac-corr" title="Cliente corregido${ord && clienteOrden(ord.o) ? " · correo/factura: " + esc(clienteOrden(ord.o)) : ""}">✎</span>` : ""}</td>
           <td><span class="ac-et ${ETAPAS_DEM[d.etapa][1]}">${ETAPAS_DEM[d.etapa][0]}</span></td>
           <td title="${esc(r.cita)}">${esc(r.cita ? corta(r.cita) : "—")}</td>
           <td title="${esc(r.entrada)}">${esc(corta(r.entrada))}</td><td title="${esc(r.salida)}">${r.salida ? esc(corta(r.salida)) : '<span class="ac-sub">En patio</span>'}</td>
@@ -884,9 +891,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         c.border = { bottom: { style: "medium", color: { argb: ORO } } };
       });
       const CENTRO = [1, 2, 3, 6, 7, 10, 11, 12, 17, 18], DER = [13, 14, 15, 16, 19, 20], PESOS = [13, 15, 16, 19, 20];
-      filas.forEach(({ r, c, k, d, ord }, i) => {
+      filas.forEach(({ r, c, k, d, ord, ov }, i) => {
         const fila = ws.getRow(5 + i);
-        fila.values = [k.factura || "", r.remolque, ord ? (num(ord.o.orden) ?? ord.o.orden) : "", clienteOrden(ord && ord.o), r.destino, r.unidad, fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
+        fila.values = [k.factura || "", r.remolque, ov.orden ? (/^\d+$/.test(ov.orden) ? num(ov.orden) : ov.orden) : "", ov.cliente, r.destino, r.unidad, fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
           r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", c.horasCalc, c.ex, c.dias, c.demoras, +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2),
           d.enCliente ?? "", c.diasC, +c.estadia.toFixed(2), +c.totalGen.toFixed(2), k.estatus, k.obs || ""];
         fila.height = 20;
@@ -973,6 +980,14 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   const aLocal = (t) => { const ms = msTexto(t); if (ms == null) return ""; const d = new Date(ms); return `${d.getFullYear()}-${dd(d.getMonth() + 1)}-${dd(d.getDate())}T${dd(d.getHours())}:${dd(d.getMinutes())}`; };
   const deLocal = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : ""; };
   const CAMPOS_CORR = [["salida", "Salida de patio"], ["arribo", "Arribo a cliente"], ["descargado", "Descargado"]];
+  const CAMPOS_TXT = [["orden", "Orden LW", false], ["cliente", "Cliente destino", true]];
+  // Clientes ya vistos (correos + correcciones), para sugerirlos al escribir.
+  function clientesConocidos() {
+    const s = new Set();
+    Object.values(est.ordenes).forEach((o) => { const c = clienteOrden(o); if (c) s.add(c); });
+    Object.values(est.captura).forEach((k) => { if (k && k.corr && k.corr.cliente) s.add(k.corr.cliente); });
+    return [...s].sort();
+  }
   function cerrarRegistro() {
     document.querySelectorAll(".ac-modal-fondo").forEach((m) => m.remove());
     if (est.ordenesPendientes) { est.ordenesPendientes = false; pintar(); }
@@ -993,9 +1008,10 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       return x;
     };
     const pintarModal = () => {
-      const { r, c, d, ord } = calcular(), base = filaDem({ ...r0 });
+      const { r, c, d, ord, ov } = calcular(), base = filaDem({ ...r0 });
       const kb = capDe(r0); // lo guardado
       const orig = (f) => r0[f] || "";
+      const origTxt = (f) => f === "orden" ? (ord ? String(ord.o.orden || "") : "") : clienteOrden(ord && ord.o);
       fondo.innerHTML = `<div class="ac-modal" role="dialog" aria-modal="true" aria-label="Registro de la caja">
         <h3>Caja ${esc(r0.remolque)}${r0.talon ? ` · talón ${esc(r0.talon)}` : ""}</h3>
         <div class="sub">${esc(r0.destino || "Sin destino")} · <span class="ac-et ${ETAPAS_DEM[d.etapa][1]}">${ETAPAS_DEM[d.etapa][0]}</span>${r0.id ? ` · viaje ${esc(r0.id)}` : ""}</div>
@@ -1003,8 +1019,14 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           ${dato("Unidad", r0.unidad)}${dato("Línea", r0.linea)}${dato("Cliente", r0.cliente)}
           ${dato("Cita", r0.cita)}${dato("Entrada a patio", r0.entrada)}${dato("Horas en patio (pegado)", r0.horas != null ? r0.horas + " h" : "")}
           ${dato("Estatus remolque", r0.status)}${dato("Factura", kb.factura)}${dato("Estatus demora", kb.estatus)}
-          ${ord ? `${dato("Orden LW" + (ord.estado === "rev" ? " (por revisar)" : ""), ord.o.orden)}${dato("Cliente destino", clienteOrden(ord.o))}${dato("Cita / folio del correo", `${ord.o.cita || ord.o.fechaCita || ""}${ord.o.folioCita ? " · folio " + ord.o.folioCita : ""}`)}` : dato("Orden LW", "Sin correo capturado")}
+          ${ord ? `${dato("Correo LW" + (ord.estado === "rev" ? " (por revisar)" : ""), `OC ${ord.o.orden || "—"}`)}${dato("Cita / folio del correo", `${ord.o.cita || ord.o.fechaCita || ""}${ord.o.folioCita ? " · folio " + ord.o.folioCita : ""}`)}` : dato("Correo LW", "Sin correo capturado")}
         </div>
+        <div class="ac-edit"><h4>✎ Corregir orden y cliente</h4><div class="g g2">
+          ${CAMPOS_TXT.map(([f, t, lista]) => { const cambio = borr.corr[f] != null, o = origTxt(f); return `<div><label>${t}</label>
+            <input type="text" data-txt="${f}" ${lista ? `list="ac-clientes"` : ""} value="${esc(cambio ? borr.corr[f] : o)}" placeholder="${f === "orden" ? "Ej. 425051" : "Ej. NUEVA WAL MART DE MEXICO"}">
+            <div class="orig ${cambio ? "cambio" : ""}">${cambio ? `Corregido · del correo: ${esc(o || "vacío")}` : `Del correo: ${esc(o || "vacío")}`}</div></div>`; }).join("")}
+          <datalist id="ac-clientes">${clientesConocidos().map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
+        </div></div>
         <div class="ac-edit"><h4>✎ Corregir fechas</h4><div class="g">
           ${CAMPOS_CORR.map(([f, t]) => { const cambio = borr.corr[f] != null; return `<div><label>${t}</label>
             <input type="datetime-local" data-corr="${f}" value="${aLocal(cambio ? borr.corr[f] : orig(f))}">
@@ -1025,6 +1047,13 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       fondo.querySelectorAll("[data-corr]").forEach((inp) => inp.addEventListener("change", () => {
         const f = inp.dataset.corr, v = deLocal(inp.value);
         if (!v || aLocal(r0[f]) === inp.value) delete borr.corr[f]; else borr.corr[f] = v;
+        pintarModal();
+      }));
+      fondo.querySelectorAll("[data-txt]").forEach((inp) => inp.addEventListener("change", () => {
+        const f = inp.dataset.txt, v = inp.value.replace(/\s+/g, " ").trim().slice(0, 80);
+        const o = f === "orden" ? (ord ? String(ord.o.orden || "") : "") : clienteOrden(ord && ord.o);
+        const vv = f === "cliente" ? v.toUpperCase() : v.replace(/\s*\/\s*/g, "/");
+        if (vv === o) delete borr.corr[f]; else borr.corr[f] = vv; // vacío a propósito = "sin orden/cliente"
         pintarModal();
       }));
       const aj = fondo.querySelector("[data-ajuste]"); if (aj) aj.addEventListener("change", () => { borr.sinAjuste = !aj.checked; pintarModal(); });
