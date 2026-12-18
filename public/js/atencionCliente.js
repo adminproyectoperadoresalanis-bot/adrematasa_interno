@@ -69,9 +69,9 @@
 //      la Orden LW y el Cliente destino (corr.orden / corr.cliente). Ganan sobre
 //      lo que trajo el correo de Outlook (ordenes_lw no se toca) y se marcan con ✎.
 //      ANÁLISIS POR CLIENTE (2026-12-17): botón "📊 Análisis por cliente" arriba de
-//      la tabla: qué cliente genera más demoras (patio + estadía) y en qué
-//      estatus, con los mismos filtros de mes/etapa/cobro. El Excel trae Línea,
-//      OC y Cliente, más una hoja "Resumen por cliente" (cliente × estatus).
+//      la tabla: qué cliente genera más demoras, partido en patio y
+//      destino (2026-12-17: Ivan quitó el corte por Estatus, confundía), con los mismos filtros de mes/etapa/cobro. El Excel trae Línea,
+//      OC y Cliente, más una hoja "Resumen por cliente" (cliente × patio / destino).
 //      SALIDA ANTICIPADA: si la caja llegó al cliente más de N h (tolerancia,
 //      default 3) antes de la cita, esas horas se suman a las de patio, como si
 //      hubiera salido a tiempo (llegar justo a la cita). Se puede quitar por
@@ -770,37 +770,38 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       ordenCorr: cr.orden != null, clienteCorr: cr.cliente != null };
     return { r, k, d, ord, ov, c: { ...c, ...e, totalGen: c.total + e.estadia, ant, anticipada, suma, horasCalc: (r.horas ?? 0) + suma, recuperado: c.total - base.total } };
   }
-  // Resumen por cliente: total (patio + estadía) y cuánto en cada estatus de la demora.
+  // Resumen por cliente: cuánto suma en patio (demoras + diésel) y en destino (estadía).
   const SIN_CLIENTE = "Sin cliente (sin correo)";
   function resumenClientes(arr) {
     const m = {};
     arr.forEach((x) => {
       const n = (x.ov && x.ov.cliente) || SIN_CLIENTE;
-      const g = m[n] || (m[n] = { cliente: n, cajas: 0, conCobro: 0, patio: 0, estadia: 0, total: 0, dias: 0, diasC: 0, est: {} });
+      const g = m[n] || (m[n] = { cliente: n, cajas: 0, conCobro: 0, patio: 0, cPatio: 0, estadia: 0, cDest: 0, total: 0 });
       g.cajas++; if (x.c.totalGen > 0) g.conCobro++;
-      g.patio += x.c.total; g.estadia += x.c.estadia; g.total += x.c.totalGen; g.dias += x.c.dias; g.diasC += x.c.diasC;
-      const e = g.est[x.k.estatus] || (g.est[x.k.estatus] = { cajas: 0, total: 0 }); e.cajas++; e.total += x.c.totalGen;
+      g.patio += x.c.total; if (x.c.total > 0) g.cPatio++;
+      g.estadia += x.c.estadia; if (x.c.estadia > 0) g.cDest++;
+      g.total += x.c.totalGen;
     });
     return Object.values(m).sort((a, b) => b.total - a.total || b.cajas - a.cajas);
   }
-  const COLOR_EST = ["#c0652a", "#b26a00"]; // Descarga en tiempo, Se reagendó
+  const COLOR_PAT = "#c0652a", COLOR_DST = "#2f6f8f";
   function vistaAnalisis(filas) {
     const rs = resumenClientes(filas), gran = rs.reduce((s, g) => s + g.total, 0), max = rs.length ? rs[0].total || 1 : 1;
-    const estE = ESTATUS_DEMORA.map((e) => ({ e, total: rs.reduce((s, g) => s + ((g.est[e] || {}).total || 0), 0), cajas: rs.reduce((s, g) => s + ((g.est[e] || {}).cajas || 0), 0) }));
-    const top = rs[0], pct = (v) => gran ? Math.round((v / gran) * 100) : 0;
-    const topEst = top ? ESTATUS_DEMORA.map((e) => [e, (top.est[e] || {}).total || 0]).sort((a, b) => b[1] - a[1])[0] : null;
-    const conCliente = rs.filter((g) => g.cliente !== SIN_CLIENTE);
+    const sum = (k) => rs.reduce((s, g) => s + g[k], 0), pct = (v) => gran ? Math.round((v / gran) * 100) : 0;
+    const top = rs[0], sig = rs.find((g) => g !== top && g.cliente !== SIN_CLIENTE);
+    const celda = (n, v) => v ? `<span class="des">${n} caja${n === 1 ? "" : "s"}</span>${pesos(v)}` : "—";
     return `<div class="ac-ana">
       <div class="ac-ana-h"><b>📊 Análisis por cliente</b><span class="ac-sub">${filas.length} cajas con los filtros de arriba (mes, etapa, cobro) · Total ${pesos(gran)}</span></div>
-      ${top && gran ? `<div class="ac-ana-ins"><b>${esc(top.cliente)}</b> genera el <b>${pct(top.total)}%</b> de las demoras (${pesos(top.total)} en ${top.conCobro} de ${top.cajas} cajas)${topEst && topEst[1] ? `, sobre todo en <b>${esc(topEst[0])}</b> (${pesos(topEst[1])})` : ""}. ${conCliente.length > 1 ? `Le sigue ${esc(conCliente.find((g) => g !== top) ? conCliente.find((g) => g !== top).cliente : "")}.` : ""}</div>` : '<div class="ac-ana-ins">Sin demoras que cobrar con estos filtros.</div>'}
-      <div class="ac-ana-est">${estE.map((x, i) => `<div><i style="background:${COLOR_EST[i]}"></i>${esc(x.e)}<b>${pesos(x.total)}</b><span>${x.cajas} cajas · ${pct(x.total)}%</span></div>`).join("")}
-        <div><i style="background:#8a7a6a"></i>Patio · Estadía<b>${pesos(rs.reduce((s, g) => s + g.patio, 0))} · ${pesos(rs.reduce((s, g) => s + g.estadia, 0))}</b><span>demoras + diésel · estadía destino</span></div></div>
-      <div class="ac-scroll ana"><table class="ac-dem ac-ana-t"><thead><tr><th>#</th><th>Cliente</th><th class="n">Cajas</th><th style="min-width:180px">Demoras por estatus</th>${ESTATUS_DEMORA.map((e) => `<th class="n">${esc(e)}</th>`).join("")}<th class="n">Patio</th><th class="n">Estadía</th><th class="n">Total</th><th class="n">%</th></tr></thead>
-      <tbody>${rs.map((g, i) => `<tr data-ana-cli="${esc(g.cliente)}"><td>${i + 1}</td><td><b>${esc(g.cliente)}</b></td><td class="n">${g.cajas}${g.conCobro !== g.cajas ? `<span class="des">${g.conCobro} con cobro</span>` : ""}</td>
-        <td><div class="ac-bar" title="${esc(ESTATUS_DEMORA.map((e) => `${e}: ${pesos((g.est[e] || {}).total || 0)}`).join("\n"))}">${ESTATUS_DEMORA.map((e, j) => { const v = (g.est[e] || {}).total || 0; return v ? `<i style="width:${(v / max) * 100}%;background:${COLOR_EST[j]}"></i>` : ""; }).join("")}</div></td>
-        ${ESTATUS_DEMORA.map((e) => { const x = g.est[e]; return `<td class="n">${x && x.total ? `<span class="des">${x.cajas} caja${x.cajas === 1 ? "" : "s"}</span>${pesos(x.total)}` : "—"}</td>`; }).join("")}
-        <td class="n">${g.patio ? pesos(g.patio) : "—"}</td><td class="n">${g.estadia ? pesos(g.estadia) : "—"}</td><td class="n"><b>${pesos(g.total)}</b></td><td class="n">${pct(g.total)}%</td></tr>`).join("")}
-      <tr><td></td><td><b>Total</b></td><td class="n"><b>${filas.length}</b></td><td></td>${estE.map((x) => `<td class="n"><b>${pesos(x.total)}</b></td>`).join("")}<td class="n"><b>${pesos(rs.reduce((s, g) => s + g.patio, 0))}</b></td><td class="n"><b>${pesos(rs.reduce((s, g) => s + g.estadia, 0))}</b></td><td class="n"><b>${pesos(gran)}</b></td><td class="n">100%</td></tr></tbody></table></div>
+      ${top && gran ? `<div class="ac-ana-ins"><b>${esc(top.cliente)}</b> genera el <b>${pct(top.total)}%</b> de las demoras (${pesos(top.total)} en ${top.conCobro} de ${top.cajas} cajas)${top.estadia ? `: ${pesos(top.patio)} en patio y ${pesos(top.estadia)} en destino` : ", todo en patio"}.${sig ? ` Le sigue ${esc(sig.cliente)} con ${pct(sig.total)}%.` : ""}</div>` : '<div class="ac-ana-ins">Sin demoras que cobrar con estos filtros.</div>'}
+      <div class="ac-ana-est">
+        <div><i style="background:${COLOR_PAT}"></i>Patio · demoras + diésel<b>${pesos(sum("patio"))}</b><span>${sum("cPatio")} caja${sum("cPatio") === 1 ? "" : "s"} · ${pct(sum("patio"))}%</span></div>
+        <div><i style="background:${COLOR_DST}"></i>Destino · estadía<b>${pesos(sum("estadia"))}</b><span>${sum("cDest")} caja${sum("cDest") === 1 ? "" : "s"} · ${pct(sum("estadia"))}%</span></div>
+        <div><i style="background:#2c1e0f"></i>Total<b>${pesos(gran)}</b><span>${rs.filter((g) => g.total > 0).length} clientes con cobro</span></div></div>
+      <div class="ac-scroll ana"><table class="ac-dem ac-ana-t"><thead><tr><th>#</th><th>Cliente</th><th class="n">Cajas</th><th style="min-width:180px">Patio y destino</th><th class="n">Patio</th><th class="n">Destino</th><th class="n">Total</th><th class="n">%</th></tr></thead>
+      <tbody>${rs.map((g, i) => `<tr data-ana-cli="${esc(g.cliente)}" class="${est.clienteDem === g.cliente ? "marca" : ""}"><td>${i + 1}</td><td><b>${esc(g.cliente)}</b></td><td class="n">${g.cajas}${g.conCobro !== g.cajas ? `<span class="des">${g.conCobro} con cobro</span>` : ""}</td>
+        <td><div class="ac-bar" title="Patio: ${pesos(g.patio)}&#10;Destino: ${pesos(g.estadia)}">${g.patio ? `<i style="width:${(g.patio / max) * 100}%;background:${COLOR_PAT}"></i>` : ""}${g.estadia ? `<i style="width:${(g.estadia / max) * 100}%;background:${COLOR_DST}"></i>` : ""}</div></td>
+        <td class="n">${celda(g.cPatio, g.patio)}</td><td class="n">${celda(g.cDest, g.estadia)}</td><td class="n"><b>${pesos(g.total)}</b></td><td class="n">${pct(g.total)}%</td></tr>`).join("")}
+      <tr><td></td><td><b>Total</b></td><td class="n"><b>${filas.length}</b></td><td></td><td class="n"><b>${pesos(sum("patio"))}</b></td><td class="n"><b>${pesos(sum("estadia"))}</b></td><td class="n"><b>${pesos(gran)}</b></td><td class="n">100%</td></tr></tbody></table></div>
       <div class="ac-sub" style="margin-top:6px">Clic en un cliente para ver solo sus cajas en la tabla.${est.clienteDem ? ` Filtrando: <b>${esc(est.clienteDem)}</b> <span class="ac-chip" data-ana-quitar>✕ quitar</span>` : ""}</div></div>`;
   }
   const paraExcel = (r) => { const c = capDe(r); return c.revisado && !String(c.factura).trim(); };
@@ -906,64 +907,55 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   }
   // "01/12/2026 02:36 p. m." → fecha de Excel (se guarda como UTC para que no se mueva la hora).
   const fechaExcel = (t) => { const ms = msTexto(t); if (ms == null) return null; const d = new Date(ms); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes())); };
-  // Hoja 2 del Excel: cuánto suma cada cliente en cada estatus (mismas cajas de la hoja 1).
+  // Hoja 2 del Excel: cuánto suma cada cliente en patio y en destino (mismas cajas de la hoja 1).
   function hojaResumen(wb, filas, K, h) {
     const rs = resumenClientes(filas), gran = rs.reduce((s, g) => s + g.total, 0);
     const ws = wb.addWorksheet("Resumen por cliente", { views: [{ state: "frozen", ySplit: 5, showGridLines: false }],
       pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 1 } });
-    const enc = ["Cliente", "Cajas"];
-    ESTATUS_DEMORA.forEach((e) => enc.push(`${e} · cajas`, `${e} · $`));
-    enc.push("Demoras patio", "Estadía destino", "Total", "% del total");
-    const NC = enc.length, L = (n) => String.fromCharCode(64 + n), cTot = NC - 1, cPct = NC;
-    ws.columns = enc.map((_, i) => ({ width: i === 0 ? 38 : i === 1 ? 8 : 15 }));
+    const enc = ["Cliente", "Cajas", "Cajas", "Importe", "Cajas", "Importe", "Total", "% del total"];
+    const NC = enc.length, L = (n) => String.fromCharCode(64 + n), cTot = 7, cPct = 8, CAJAS = [2, 3, 5];
+    ws.columns = [40, 8, 8, 16, 8, 16, 17, 11].map((w) => ({ width: w }));
     ws.mergeCells(`A1:${L(NC)}1`); ws.getCell("A1").value = "Demoras Lamb Weston · Resumen por cliente";
     ws.getCell("A1").font = { size: 16, bold: true, color: { argb: K.CAFE } };
     ws.mergeCells(`A2:${L(NC)}2`);
     ws.getCell("A2").value = `Generado el ${dd(h.getDate())}/${dd(h.getMonth() + 1)}/${h.getFullYear()} ${dd(h.getHours())}:${dd(h.getMinutes())} · ${filas.length} cajas de la hoja "Demoras LW" · Total ${pesos(gran)}`;
     ws.getCell("A2").font = { size: 10, color: { argb: K.GRIS } };
     ws.getRow(1).height = 26; ws.getRow(3).height = 6;
-    // Encabezado en dos renglones: estatus agrupados.
     const g = ws.getRow(4), hr = ws.getRow(5);
-    g.getCell(1).value = ""; let col = 3;
-    ESTATUS_DEMORA.forEach((e) => { ws.mergeCells(4, col, 4, col + 1); g.getCell(col).value = e; col += 2; });
-    ws.mergeCells(4, col, 4, NC); g.getCell(col).value = "Por concepto y total";
-    hr.values = enc.map((x) => x.replace(/^.* · /, "").replace("cajas", "Cajas").replace("$", "Importe"));
-    hr.getCell(1).value = "Cliente"; hr.getCell(2).value = "Cajas";
-    [g, hr].forEach((row, j) => { row.height = j ? 30 : 20; for (let c = 1; c <= NC; c++) { const cel = row.getCell(c);
+    ws.mergeCells("C4:D4"); g.getCell(3).value = "Patio · demoras + diésel";
+    ws.mergeCells("E4:F4"); g.getCell(5).value = "Destino · estadía";
+    hr.values = enc;
+    [g, hr].forEach((row, j) => { row.height = j ? 24 : 20; for (let c = 1; c <= NC; c++) { const cel = row.getCell(c);
       cel.font = { bold: true, size: 10, color: { argb: "FFFFFFFF" } };
       cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: j ? K.CAFE : "FF5A4632" } };
       cel.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
       if (j) cel.border = { bottom: { style: "medium", color: { argb: K.ORO } } }; } });
-    const ini = 6;
+    const ini = 6, fin = ini + rs.length - 1, totRow = fin + 1;
+    const estilo = (cel, c, extra) => {
+      cel.alignment = { vertical: "middle", horizontal: c === 1 ? "left" : CAJAS.includes(c) ? "center" : "right", indent: c === 1 ? 1 : 0 };
+      if (c > 1 && !CAJAS.includes(c)) cel.numFmt = c === cPct ? "0.0%" : '"$"#,##0.00';
+      Object.assign(cel, extra);
+    };
     rs.forEach((x, i) => {
-      const row = ws.getRow(ini + i), v = [x.cliente, x.cajas];
-      ESTATUS_DEMORA.forEach((e) => { const s = x.est[e] || { cajas: 0, total: 0 }; v.push(s.cajas, +s.total.toFixed(2)); });
-      v.push(+x.patio.toFixed(2), +x.estadia.toFixed(2), +x.total.toFixed(2), { formula: `IF(${L(cTot)}$${ini + rs.length}=0,0,${L(cTot)}${ini + i}/${L(cTot)}$${ini + rs.length})`, result: gran ? x.total / gran : 0 });
-      row.values = v; row.height = 20;
-      for (let c = 1; c <= NC; c++) {
-        const cel = row.getCell(c), esCajas = c === 2 || (c >= 3 && c < 3 + ESTATUS_DEMORA.length * 2 && (c - 3) % 2 === 0);
-        cel.font = { size: 10, color: { argb: K.CAFE }, bold: c === 1 || c === cTot };
-        cel.alignment = { vertical: "middle", horizontal: c === 1 ? "left" : esCajas ? "center" : "right", indent: c === 1 ? 1 : 0 };
-        if (i % 2 === 1) cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: K.CREMA } };
-        cel.border = { bottom: { style: "thin", color: { argb: K.LIN } } };
-        if (!esCajas && c > 1) cel.numFmt = c === cPct ? "0.0%" : '"$"#,##0.00';
-      }
+      const row = ws.getRow(ini + i);
+      row.values = [x.cliente, x.cajas, x.cPatio, +x.patio.toFixed(2), x.cDest, +x.estadia.toFixed(2), +x.total.toFixed(2),
+        { formula: `IF(${L(cTot)}$${totRow}=0,0,${L(cTot)}${ini + i}/${L(cTot)}$${totRow})`, result: gran ? x.total / gran : 0 }];
+      row.height = 20;
+      for (let c = 1; c <= NC; c++) estilo(row.getCell(c), c, {
+        font: { size: 10, color: { argb: K.CAFE }, bold: c === 1 || c === cTot },
+        border: { bottom: { style: "thin", color: { argb: K.LIN } } },
+        ...(i % 2 === 1 ? { fill: { type: "pattern", pattern: "solid", fgColor: { argb: K.CREMA } } } : {}) });
     });
-    const fin = ini + rs.length - 1, tr = ws.getRow(fin + 1);
+    const tr = ws.getRow(totRow), keys = { 2: "cajas", 3: "cPatio", 4: "patio", 5: "cDest", 6: "estadia", 7: "total" };
     tr.getCell(1).value = "TOTAL"; tr.height = 22;
     for (let c = 2; c <= NC; c++) {
-      if (c === cPct) tr.getCell(c).value = { formula: `IF(${L(cTot)}${fin + 1}=0,0,1)`, result: 1 };
-      else tr.getCell(c).value = { formula: `SUM(${L(c)}${ini}:${L(c)}${fin})`, result: rs.reduce((t, x) => t + (+ws.getRow(ini + rs.indexOf(x)).getCell(c).value || 0), 0) };
+      tr.getCell(c).value = c === cPct ? { formula: `IF(${L(cTot)}${totRow}=0,0,1)`, result: gran ? 1 : 0 }
+        : { formula: `SUM(${L(c)}${ini}:${L(c)}${fin})`, result: +rs.reduce((t, x) => t + x[keys[c]], 0).toFixed(2) };
     }
-    for (let c = 1; c <= NC; c++) {
-      const cel = tr.getCell(c), esCajas = c === 2 || (c >= 3 && c < 3 + ESTATUS_DEMORA.length * 2 && (c - 3) % 2 === 0);
-      cel.font = { bold: true, size: 10.5, color: { argb: K.CAFE } };
-      cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: K.TOT } };
-      cel.border = { top: { style: "medium", color: { argb: K.CAFE } } };
-      cel.alignment = { vertical: "middle", horizontal: c === 1 ? "left" : esCajas ? "center" : "right", indent: c === 1 ? 1 : 0 };
-      if (!esCajas && c > 1) cel.numFmt = c === cPct ? "0.0%" : '"$"#,##0.00';
-    }
-    // Barras de datos sobre el total, para ver de un vistazo quién pesa más.
+    for (let c = 1; c <= NC; c++) estilo(tr.getCell(c), c, {
+      font: { bold: true, size: 10.5, color: { argb: K.CAFE } },
+      fill: { type: "pattern", pattern: "solid", fgColor: { argb: K.TOT } },
+      border: { top: { style: "medium", color: { argb: K.CAFE } } } });
     if (rs.length) ws.addConditionalFormatting({ ref: `${L(cTot)}${ini}:${L(cTot)}${fin}`, rules: [{ type: "dataBar", priority: 1, cfvo: [{ type: "min" }, { type: "max" }], color: { argb: "FFE3A57A" }, gradient: false }] });
   }
   async function descargarExcel(boton) {
