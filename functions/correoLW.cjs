@@ -14,6 +14,9 @@
 // Por cada "Caja 26027 LA O.C ES 425051 se entrega ... 16 DE DICIEMBRE a las
 // 5 A.M. ... folio de cita es 130" guarda ordenes_lw/{remolque_aaaammdd}.
 // Del PDF "FACTURA CAJA <remolque> ..." toma ORDEN, VENDIDO A y No. de factura.
+// v7 (2026-12-21): la OC que se muestra es la del CLIENTE (ocCliente): "SU PEDIDO
+// No." de la factura (623256 / PO Walmart), o el PDF "OC CAJA" si no hay factura.
+// La "O.C" del correo (419764) es la ORDEN de LW: se sigue usando como ancla.
 // Demoras LW vincula estas órdenes con Pendientes/Terminados por
 // remolque + fecha de cita.
 // ##########################################################################
@@ -99,7 +102,17 @@ function datosFactura(texto) {
     const iC = lineas.findIndex((l) => /^CLAVE CLIENTE/i.test(l));
     if (iC >= 0) vendidoA = despues(iC + 1);
   }
-  return { orden, vendidoA, factura };
+  // OC del cliente = "SU PEDIDO No." (Nota de Pedido Axionlog 623256, PO Walmart 74…/57…). En el texto de
+  // pdf-parse va después de las dos fechas (FECHA FACTURA y FECHA COND): "20261125\n20261225\n623256".
+  const suPedido = (/SU PEDIDO No\.[\s\S]{0,160}?\b\d{8}\s+\d{8}\s+([A-Z0-9-]{4,20})\b/i.exec(texto) || [])[1] || "";
+  return { orden, vendidoA, factura, suPedido };
+}
+
+// PDF "OC CAJA ####": Nota de Pedido de Axionlog o Purchase Order de Walmart.
+function ocDePdf(texto) {
+  const t = String(texto || "");
+  return (/Nro\s*de\s*Nota\s*de\s*Pedido\s*(\d{4,15})/i.exec(t) || /Purchase\s*Order\s*Number\s*(\d{4,15})/i.exec(t)
+    || /(?:Orden\s*de\s*Compra|PO\s*Number)\s*(?:No\.?|#|:)?\s*(\d{5,15})/i.exec(t) || [])[1] || "";
 }
 
 async function textoPdf(base64) {
@@ -125,6 +138,16 @@ async function procesarCorreo({ asunto, cuerpo, recibidoUtc, adjuntos }) {
     const m = /FACTURA.*?\b0*(\d{3,6})\b.*\.pdf$/i.exec(a.nombre || "");
     if (m && a.base64) facturas[m[1]] = { remolque: m[1], nombre: a.nombre, ...datosFactura(await textoPdf(a.base64)) };
   }
+
+  // 1b) OC del cliente desde los PDF "OC CAJA ####" (respaldo si no viene la factura).
+  const ocsPdf = {};
+  for (const a of adjuntos || []) {
+    const m = /^\s*(?:O\.?\s*C\.?|ORDEN DE COMPRA)\b.*?\b0*(\d{3,6})\b.*\.pdf$/i.exec(a.nombre || "");
+    if (!m || !a.base64 || /FACTURA/i.test(a.nombre)) continue;
+    const oc = ocDePdf(await textoPdf(a.base64));
+    if (oc) (ocsPdf[m[1]] = ocsPdf[m[1]] || []).includes(oc) || ocsPdf[m[1]].push(oc);
+  }
+  const ocClienteDe = (rem) => [...new Set([...(facturas[rem] && facturas[rem].suPedido ? [facturas[rem].suPedido] : []), ...(ocsPdf[rem] || [])])].join("/");
 
   // 2) Anclas: órdenes de las facturas, luego las del asunto y las que siguen a "Caja ####" en el cuerpo.
   const anclas = new Map(); // orden → remolque del PDF (o "")
@@ -190,7 +213,7 @@ async function procesarCorreo({ asunto, cuerpo, recibidoUtc, adjuntos }) {
     porClave[id] = {
       remolque: L.remolque, orden: L.orden, fechaCita: L.fCita, horaCita: L.hCita, folioCita: L.folio,
       cita: `${L.fCita} ${L.hCita}`.trim(), clienteCorreo: cliCorreo,
-      clienteFactura: f ? f.vendidoA : "", factura: f ? f.factura : "", ordenFactura: f ? f.orden : "",
+      clienteFactura: f ? f.vendidoA : "", factura: f ? f.factura : "", ordenFactura: f ? f.orden : "", ocCliente: ocClienteDe(L.remolque),
       pdfLeido: !!(f && (f.orden || f.vendidoA)), ordenEnFactura: f ? f.orden === L.orden : false, id
     };
     filas.push(porClave[id]);
@@ -199,7 +222,7 @@ async function procesarCorreo({ asunto, cuerpo, recibidoUtc, adjuntos }) {
   filas.forEach((x) => { const L = lecturas.find((l) => l.remolque === x.remolque && l.grupo.length > 1); if (L) x.orden = L.grupo.filter((o) => x.orden.split("/").includes(o)).join("/"); });
   // Facturas cuya orden no está en el cuerpo ("ASAP mando factura caja 22038"): se pegan a la orden ya guardada.
   const facturasSueltas = Object.values(facturas).filter((f) => !usadas.has(f.remolque));
-  return { filas, facturasSueltas, avisos };
+  return { filas, facturasSueltas, avisos, ocsPdf };
 }
 
 exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", timeoutSeconds: 120 }, async (req, res) => {
@@ -215,7 +238,7 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
     const b = req.body || {};
     if (b.prueba) { res.json({ ok: true, prueba: true, usuario }); return; }
 
-    const { filas, facturasSueltas, avisos } = await procesarCorreo(b);
+    const { filas, facturasSueltas, avisos, ocsPdf } = await procesarCorreo(b);
     const lote = db.batch(), sinFecha = [], facturasPegadas = [];
     for (const f of facturasSueltas) {
       if (!f.orden && !f.vendidoA) continue;
@@ -225,9 +248,10 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
         avisos.push(`${f.remolque}: llegó la factura (OC ${f.orden}) pero ${docs.length ? "hay varias órdenes de esa caja" : "no hay orden capturada de esa caja"}`);
         continue;
       }
-      lote.set(docs[0].ref, { clienteFactura: f.vendidoA, factura: f.factura, ordenFactura: f.orden, pdfLeido: true,
+      const ocC = [...new Set([f.suPedido, ...(ocsPdf[f.remolque] || [])].filter(Boolean))].join("/");
+      lote.set(docs[0].ref, { clienteFactura: f.vendidoA, factura: f.factura, ordenFactura: f.orden, pdfLeido: true, ...(ocC ? { ocCliente: ocC } : {}),
         ordenEnFactura: String(docs[0].data().orden || "").split("/").includes(f.orden), facturaCapturadaPor: usuario, facturaCapturadaMs: Date.now() }, { merge: true });
-      facturasPegadas.push(`${f.remolque} | OC ${f.orden} | factura ${f.factura} | ${f.vendidoA}`);
+      facturasPegadas.push(`${f.remolque} | OC ${ocC || "?"} (orden LW ${f.orden}) | factura ${f.factura} | ${f.vendidoA}`);
       const k = avisos.findIndex((x) => x.startsWith(`${f.remolque}: la orden ${f.orden} `)); if (k >= 0) avisos.splice(k, 1);
     }
     if (!filas.length && !facturasPegadas.length && !avisos.length) { res.json({ ok: true, ignorado: true, cajas: [] }); return; }
@@ -237,6 +261,7 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
       const { id, ...datos } = f;
       // Si este correo no trae la factura, no se borra la que ya se había leído antes.
       if (!f.pdfLeido) ["clienteFactura", "factura", "ordenFactura", "pdfLeido", "ordenEnFactura"].forEach((k) => delete datos[k]);
+      if (!f.ocCliente) delete datos.ocCliente; // tampoco se borra la OC del cliente ya leída
       lote.set(db.collection("ordenes_lw").doc(id), {
         ...datos, asunto: String(b.asunto || "").slice(0, 300), remitente: String(b.remitente || ""),
         recibidoUtc: String(b.recibidoUtc || ""), capturadoPor: usuario, capturadoEn: FieldValue.serverTimestamp(), capturadoMs: Date.now()
@@ -245,14 +270,14 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
     await lote.commit();
     const guardadas = filas.filter((f) => f.id);
     // Texto listo para el MsgBox de la macro (sin comillas; renglones con \n).
-    const resumen = guardadas.map((f) => `${f.remolque} | OC ${f.orden} | cita ${f.cita}${f.folioCita ? " | folio " + f.folioCita : ""} | ${f.clienteFactura || f.clienteCorreo || "sin cliente"}`
+    const resumen = guardadas.map((f) => `${f.remolque} | OC ${f.ocCliente || "sin PDF"} (orden LW ${f.orden}) | cita ${f.cita}${f.folioCita ? " | folio " + f.folioCita : ""} | ${f.clienteFactura || f.clienteCorreo || "sin cliente"}`
       + (!f.pdfLeido ? " (sin factura PDF)" : !f.ordenEnFactura ? ` (OJO: la factura dice orden ${f.ordenFactura || "?"})` : "")).join("\n")
       + (sinFecha.length ? `\nSin fecha de entrega (no se guardaron): ${sinFecha.join(", ")}` : "")
       + (facturasPegadas.length ? `${guardadas.length ? "\n" : ""}Factura agregada a la orden ya capturada:\n${facturasPegadas.join("\n")}` : "")
       + (avisos.length ? `\nREVISAR (no se guardaron):\n${avisos.join("\n")}` : "");
     res.json({
       ok: true, usuario, sinFecha, resumen: resumen.replace(/"/g, "'"),
-      cajas: filas.filter((f) => f.id).map((f) => ({ remolque: f.remolque, orden: f.orden, cita: f.cita, folio: f.folioCita,
+      cajas: filas.filter((f) => f.id).map((f) => ({ remolque: f.remolque, orden: f.orden, ocCliente: f.ocCliente, cita: f.cita, folio: f.folioCita,
         cliente: f.clienteFactura || f.clienteCorreo, pdf: f.pdfLeido, ordenEnFactura: f.ordenEnFactura }))
     });
   } catch (e) {
@@ -262,4 +287,4 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
 });
 
 // Para pruebas
-exports._pruebasLW = { procesarCorreo, datosFactura, cajasDelCuerpo, clienteDeAsunto };
+exports._pruebasLW = { procesarCorreo, datosFactura, ocDePdf, cajasDelCuerpo, clienteDeAsunto };

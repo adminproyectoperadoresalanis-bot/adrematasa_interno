@@ -757,6 +757,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     });
     return mejor ? { id: mejor.id, o: mejor.o, estado: "rev" } : null;
   }
+  // OC del cliente (Nota de Pedido / PO Walmart) leída de la factura o del PDF "OC CAJA" (2026-12-21).
+  // La "O.C" que escribe LW en el correo (o.orden) es su ORDEN interna: solo se muestra como referencia.
+  const ocOrden = (o) => (o && o.ocCliente) || "";
   const clienteOrden = (o) => (o && (o.clienteFactura || o.clienteCorreo)) || "";
   function filaDem(r0) {
     const p = est.paramDem, k = capDe(r0), r = conCorrecciones(r0, k.corr);
@@ -770,7 +773,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     const c = suma ? calcularDemora({ ...r, horas: (r.horas ?? 0) + suma }, p) : base;
     const e = calcularEstadia(d, p);
     const ord = ordenDe(r), cr = k.corr || {};
-    const ov = { orden: cr.orden != null ? cr.orden : (ord ? String(ord.o.orden || "") : ""), cliente: cr.cliente != null ? cr.cliente : clienteOrden(ord && ord.o),
+    const ov = { orden: cr.orden != null ? cr.orden : ocOrden(ord && ord.o), cliente: cr.cliente != null ? cr.cliente : clienteOrden(ord && ord.o),
       ordenCorr: cr.orden != null, clienteCorr: cr.cliente != null };
     return { r, k, d, ord, ov, c: { ...c, ...e, totalGen: c.total + e.estadia, ant, anticipada, suma, horasCalc: (r.horas ?? 0) + suma, recuperado: c.total - base.total } };
   }
@@ -860,7 +863,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Mes</span><select class="ac-btn" data-mes-dem><option value="">Todos los meses</option>${meses.map((m) => `<option value="${m}" ${m === est.mesDem ? "selected" : ""}>${mesTxt(m)}</option>`).join("")}</select>
         ${(() => { const usadas = new Set(todas.map((x) => x.ord && x.ord.id).filter(Boolean)); const sin = Object.entries(est.ordenes).filter(([id, o]) => !usadas.has(id) && (msTexto(o.cita || o.fechaCita) ?? 0) >= CORTE_CITA && (!est.mesDem || mesDe(o.cita || o.fechaCita) === est.mesDem));
           const nOrd = todas.filter((x) => x.ord).length;
-          return `<span class="ac-sub" title="Órdenes de LW capturadas desde Outlook">· Órdenes LW: ${nOrd} de ${todas.length} cajas vinculadas</span>${sin.length ? `<span class="ac-sub" style="color:var(--wa)" title="${esc(sin.map(([, o]) => `${o.remolque} · OC ${o.orden} · cita ${o.cita || o.fechaCita}`).join("\n"))}">· ${sin.length} orden${sin.length === 1 ? "" : "es"} sin viaje todavía</span>` : ""}`; })()}
+          return `<span class="ac-sub" title="Órdenes de LW capturadas desde Outlook">· Órdenes LW: ${nOrd} de ${todas.length} cajas vinculadas</span>${sin.length ? `<span class="ac-sub" style="color:var(--wa)" title="${esc(sin.map(([, o]) => `${o.remolque} · OC ${o.ocCliente || "?"} (orden LW ${o.orden}) · cita ${o.cita || o.fechaCita}`).join("\n"))}">· ${sin.length} orden${sin.length === 1 ? "" : "es"} sin viaje todavía</span>` : ""}`; })()}
         ${est.antesDem ? `<span class="ac-sub">· ${est.antesDem} con cita antes del ${CORTE_CITA_TXT} fuera</span>` : ""}
         ${est.ignoradosDem ? `<span class="ac-sub" title="Registros de Pendientes sin descargar cuyo estatus ya no es patio, tránsito ni arribo (p. ej. PROGRAMADO EXPORTACION de 2023).">· ${est.ignoradosDem} registro${est.ignoradosDem === 1 ? "" : "s"} viejo${est.ignoradosDem === 1 ? "" : "s"} de Pendientes ignorado${est.ignoradosDem === 1 ? "" : "s"}</span>` : ""}</div>
       <div class="ac-filtro"><span class="ac-sub" style="width:44px">Etapa</span>${chipE("todas", "Todas", todas.length)}${chipE("patio", "En patio", porEtapa("patio").length)}${chipE("transito", "En tránsito", porEtapa("transito").length)}${chipE("cliente", "En cliente", porEtapa("cliente").length)}${chipE("descargada", "Descargadas", porEtapa("descargada").length)}${chipE("anticipada", "Salida anticipada", todas.filter((x) => x.c.anticipada).length)}</div>
@@ -879,7 +882,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td>${r.talon ? esc(r.talon) : '<span class="ac-sub">—</span>'}</td>
           <td><b>${esc(r.remolque)}</b>${r.cliente && !/lamb/i.test(r.cliente) ? `<span class="des">${esc(r.cliente)}</span>` : ""}</td>
           <td>${esc(r.unidad)}</td><td class="dst">${esc(r.destino || "—")}</td>
-          <td>${ov.ordenCorr ? `<b>${esc(ov.orden || "—")}</b> <span class="ac-corr" title="Orden corregida${ord && ord.o.orden ? " · correo: " + esc(ord.o.orden) : ""}">✎</span>` : ord ? `<b>${esc(ord.o.orden || "—")}</b>${ord.estado === "rev" ? `<span class="des ac-ant" title="La cita del correo no es la misma que la de Adrematasa (¿se reagendó?)">por revisar · cita correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ord.estado === "sincita" ? `<span class="des" title="Adrematasa todavía no trae cita; se tomó la del correo">cita del correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ""}` : '<span class="ac-sub">Sin correo</span>'}</td>
+          <td>${ov.ordenCorr ? `<b>${esc(ov.orden || "—")}</b> <span class="ac-corr" title="OC corregida${ocOrden(ord && ord.o) ? " · PDF: " + esc(ocOrden(ord.o)) : ""}">✎</span>${ord ? `<span class="des">orden LW ${esc(ord.o.orden || "—")}</span>` : ""}` : ord ? `${ov.orden ? `<b>${esc(ov.orden)}</b>` : '<span class="ac-sub" style="color:var(--wa)" title="El correo no traía la factura ni el PDF de la OC. Se puede capturar con doble clic.">Falta OC</span>'}<span class="des" title="Orden interna de LW (la que escriben como O.C en el correo)">orden LW ${esc(ord.o.orden || "—")}</span>${ord.estado === "rev" ? `<span class="des ac-ant" title="La cita del correo no es la misma que la de Adrematasa (¿se reagendó?)">por revisar · cita correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ord.estado === "sincita" ? `<span class="des" title="Adrematasa todavía no trae cita; se tomó la del correo">cita del correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ""}` : '<span class="ac-sub">Sin correo</span>'}</td>
           <td class="dst">${ov.cliente ? esc(ov.cliente) : '<span class="ac-sub">—</span>'}${ov.clienteCorr ? ` <span class="ac-corr" title="Cliente corregido${ord && clienteOrden(ord.o) ? " · correo/factura: " + esc(clienteOrden(ord.o)) : ""}">✎</span>` : ""}</td>
           <td><span class="ac-et ${ETAPAS_DEM[d.etapa][1]}">${ETAPAS_DEM[d.etapa][0]}</span></td>
           <td title="${esc(r.cita)}">${esc(r.cita ? corta(r.cita) : "—")}</td>
@@ -1090,7 +1093,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   const aLocal = (t) => { const ms = msTexto(t); if (ms == null) return ""; const d = new Date(ms); return `${d.getFullYear()}-${dd(d.getMonth() + 1)}-${dd(d.getDate())}T${dd(d.getHours())}:${dd(d.getMinutes())}`; };
   const deLocal = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v || ""); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : ""; };
   const CAMPOS_CORR = [["salida", "Salida de patio"], ["arribo", "Arribo a cliente"], ["descargado", "Descargado"]];
-  const CAMPOS_TXT = [["orden", "Orden LW", false], ["cliente", "Cliente destino", true]];
+  const CAMPOS_TXT = [["orden", "OC del cliente", false], ["cliente", "Cliente destino", true]];
   // Clientes ya vistos (correos + correcciones), para sugerirlos al escribir.
   function clientesConocidos() {
     const s = new Set();
@@ -1121,7 +1124,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       const { r, c, d, ord, ov } = calcular(), base = filaDem({ ...r0 });
       const kb = capDe(r0); // lo guardado
       const orig = (f) => r0[f] || "";
-      const origTxt = (f) => f === "orden" ? (ord ? String(ord.o.orden || "") : "") : clienteOrden(ord && ord.o);
+      const origTxt = (f) => f === "orden" ? ocOrden(ord && ord.o) : clienteOrden(ord && ord.o);
       fondo.innerHTML = `<div class="ac-modal" role="dialog" aria-modal="true" aria-label="Registro de la caja">
         <h3>Caja ${esc(r0.remolque)}${r0.talon ? ` · talón ${esc(r0.talon)}` : ""}</h3>
         <div class="sub">${esc(r0.destino || "Sin destino")} · <span class="ac-et ${ETAPAS_DEM[d.etapa][1]}">${ETAPAS_DEM[d.etapa][0]}</span>${r0.id ? ` · viaje ${esc(r0.id)}` : ""}</div>
@@ -1129,11 +1132,11 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           ${dato("Unidad", r0.unidad)}${dato("Línea", r0.linea)}${dato("Cliente", r0.cliente)}
           ${dato("Cita", r0.cita)}${dato("Entrada a patio", r0.entrada)}${dato("Horas en patio (pegado)", r0.horas != null ? r0.horas + " h" : "")}
           ${dato("Estatus remolque", r0.status)}${dato("Factura", kb.factura)}${dato("Estatus demora", kb.estatus)}
-          ${ord ? `${dato("Correo LW" + (ord.estado === "rev" ? " (por revisar)" : ""), `OC ${ord.o.orden || "—"}`)}${dato("Cita / folio del correo", `${ord.o.cita || ord.o.fechaCita || ""}${ord.o.folioCita ? " · folio " + ord.o.folioCita : ""}`)}` : dato("Correo LW", "Sin correo capturado")}
+          ${ord ? `${dato("Correo LW" + (ord.estado === "rev" ? " (por revisar)" : ""), `Orden LW ${ord.o.orden || "—"}`)}${dato("Cita / folio del correo", `${ord.o.cita || ord.o.fechaCita || ""}${ord.o.folioCita ? " · folio " + ord.o.folioCita : ""}`)}` : dato("Correo LW", "Sin correo capturado")}
         </div>
         <div class="ac-edit"><h4>✎ Corregir orden y cliente</h4><div class="g g2">
           ${CAMPOS_TXT.map(([f, t, lista]) => { const cambio = borr.corr[f] != null, o = origTxt(f); return `<div><label>${t}</label>
-            <input type="text" data-txt="${f}" ${lista ? `list="ac-clientes"` : ""} value="${esc(cambio ? borr.corr[f] : o)}" placeholder="${f === "orden" ? "Ej. 425051" : "Ej. NUEVA WAL MART DE MEXICO"}">
+            <input type="text" data-txt="${f}" ${lista ? `list="ac-clientes"` : ""} value="${esc(cambio ? borr.corr[f] : o)}" placeholder="${f === "orden" ? "Ej. 623256" : "Ej. NUEVA WAL MART DE MEXICO"}">
             <div class="orig ${cambio ? "cambio" : ""}">${cambio ? `Corregido · del correo: ${esc(o || "vacío")}` : `Del correo: ${esc(o || "vacío")}`}</div></div>`; }).join("")}
           <datalist id="ac-clientes">${clientesConocidos().map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
         </div></div>
@@ -1161,7 +1164,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       }));
       fondo.querySelectorAll("[data-txt]").forEach((inp) => inp.addEventListener("change", () => {
         const f = inp.dataset.txt, v = inp.value.replace(/\s+/g, " ").trim().slice(0, 80);
-        const o = f === "orden" ? (ord ? String(ord.o.orden || "") : "") : clienteOrden(ord && ord.o);
+        const o = f === "orden" ? ocOrden(ord && ord.o) : clienteOrden(ord && ord.o);
         const vv = f === "cliente" ? v.toUpperCase() : v.replace(/\s*\/\s*/g, "/");
         if (vv === o) delete borr.corr[f]; else borr.corr[f] = vv; // vacío a propósito = "sin orden/cliente"
         pintarModal();
