@@ -16,7 +16,7 @@
 //   + Resumen por cliente con mensaje para WhatsApp (sin nombre de operador).
 //   4) DEMORAS LW (2026-12-07): reporte de patio de Lamb Weston (Entrada,
 //      Salida, Horas patio). Horas a facturar = Horas patio − horas libres;
-//      demoras = $ por cada 24 h o fracción (día completo); diésel = horas a
+//      demoras = $ por cada 24 h (PROPORCIONAL desde 2026-12-21; antes día completo); diésel = horas a
 //      facturar × litros por hora × precio (proporcional). Por caja se captura
 //      No. factura, Revisado (switch), Estatus (Descarga en tiempo / Se
 //      reagendó, solo informativo) y Observaciones; se guardan por remolque +
@@ -47,7 +47,7 @@
 //      alguno). CORTE: solo cuentan citas del 01/12/2026 en adelante (LW no
 //      acepta demoras anteriores); las cajas en patio aún sin cita sí se ven.
 //      ESTADÍA EN DESTINO (2026-12-11): horas en cliente − horas libres de
-//      descarga (24); $8,640 por cada 24 h o fracción. Total = patio + destino.
+//      descarga (24); $8,640 por cada 24 h (proporcional desde 2026-12-21). Total = patio + destino.
 //      Si sigue sin descargar, se calcula hasta la hora del reporte (en curso).
 //      Si llegó ANTES de la cita, las horas libres corren desde la cita
 //      (decisión de Ivan, 2026-12-11): base = lo que pase después, arribo o cita.
@@ -325,18 +325,22 @@ function destinoDemora(r, ahoraMs) {
 // Estadía en destino: sobre las horas en cliente (arribo → descargado, o hasta el reporte).
 function calcularEstadia(d, p) {
   const exC = d.enClienteCobro == null ? 0 : Math.max(0, d.enClienteCobro - p.horasLibresDesc);
-  const diasC = exC > 0 ? Math.ceil(exC / 24) : 0;
-  return { exC, diasC, estadia: diasC * p.estadiaDia };
+  // Proporcional (Ivan, 2026-12-21), igual que patio: días completos + la fracción de hora.
+  const diasC = exC / 24;
+  return { exC, diasC, estadia: (exC / 24) * p.estadiaDia };
 }
 function calcularDemora(r, p) {
   const horas = r.horas ?? 0;
   const ex = Math.max(0, horas - p.horasLibres);
-  const dias = ex > 0 ? Math.ceil(ex / 24) : 0;
-  const demoras = dias * p.demora;
+  // Proporcional (Ivan, 2026-12-21): días completos + la fracción de hora, sin redondear al día.
+  const dias = ex / 24;
+  const demoras = (ex / 24) * p.demora;
   const litros = ex * p.litrosHora;
   const diesel = litros * p.precioDiesel;
   return { ex, dias, demoras, litros, diesel, total: demoras + diesel };
 }
+// 25 h → "1 día + 1 h"
+const diasHoras = (h) => { const d = Math.floor(h / 24), r = +(h - d * 24).toFixed(2); return [d ? `${d} día${d === 1 ? "" : "s"}` : "", r ? `${r} h` : ""].filter(Boolean).join(" + ") || "0 h"; };
 const pesos = (n) => "$" + (n || 0).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // Paradas de un reparto a partir del destino "MTY-CUL-GDL-TPJ-VHS".
@@ -839,13 +843,13 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     const vista = xs.some((r) => r.vista);
     const pu = (v) => v == null ? "—" : v <= 0 ? `<span class="ac-pu ok">${v < 0 ? Math.abs(v) + " h antes" : "A tiempo"}</span>` : `<span class="ac-pu tarde">${v} h tarde</span>`;
     return `${cajas}${par}
-      <div class="ac-formula"><b>Cálculo (solo patio):</b> Horas a facturar = Horas patio − ${p.horasLibres}. Demoras = ${pesos(p.demora)} por cada 24 h o fracción (día completo). Diésel = Horas a facturar × ${p.litrosHora} L × ${pesos(p.precioDiesel)} (proporcional). Total = Demoras + Diésel. "Se reagendó" es solo informativo. <b>Salida anticipada:</b> si llegó al cliente más de ${p.tolAnticipada} h antes de la cita, esas horas se suman a patio. Doble clic en una fila para ver el registro y corregir fechas (✎).
-        <br><b>Destino:</b> En cliente = Arribo hasta Descargado, o hasta la hora del reporte si sigue sin descargar ("en curso"). Horas a cobrar = horas desde el arribo (o desde la cita, si llegó antes) − ${p.horasLibresDesc}. Estadía = ${pesos(p.estadiaDia)} por cada 24 h o fracción (día completo). Tránsito y puntualidad son informativos. <b>Total = Patio + Estadía.</b>${vista ? "" : ' <span style="color:var(--wa)">Este pegado es el formato anterior: para ver tránsito y destino pega la <b>Vista general</b> de Adrematasa.</span>'}</div>
+      <div class="ac-formula"><b>Cálculo (solo patio):</b> Horas a facturar = Horas patio − ${p.horasLibres}. Demoras = Horas a facturar ÷ 24 × ${pesos(p.demora)} (proporcional: días completos + la fracción; p. ej. 25 h = 1 día + 1 h = ${pesos(p.demora * 25 / 24)}). Diésel = Horas a facturar × ${p.litrosHora} L × ${pesos(p.precioDiesel)} (proporcional). Total = Demoras + Diésel. "Se reagendó" es solo informativo. <b>Salida anticipada:</b> si llegó al cliente más de ${p.tolAnticipada} h antes de la cita, esas horas se suman a patio. Doble clic en una fila para ver el registro y corregir fechas (✎).
+        <br><b>Destino:</b> En cliente = Arribo hasta Descargado, o hasta la hora del reporte si sigue sin descargar ("en curso"). Horas a cobrar = horas desde el arribo (o desde la cita, si llegó antes) − ${p.horasLibresDesc}. Estadía = Horas a cobrar ÷ 24 × ${pesos(p.estadiaDia)} (proporcional: días completos + la fracción). Tránsito y puntualidad son informativos. <b>Total = Patio + Estadía.</b>${vista ? "" : ' <span style="color:var(--wa)">Este pegado es el formato anterior: para ver tránsito y destino pega la <b>Vista general</b> de Adrematasa.</span>'}</div>
       <div class="ac-kpis">
         <div class="ac-k"><b>${porEtapa("patio").length}</b><span>En patio</span></div>
         <div class="ac-k"><b>${porEtapa("transito").length}</b><span>En tránsito</span></div>
         <div class="ac-k"><b>${porEtapa("cliente").length}</b><span>En cliente</span></div>
-        <div class="ac-k"><b>${filas.reduce((s, x) => s + x.c.dias, 0)} · ${filas.reduce((s, x) => s + x.c.diasC, 0)}</b><span>Días patio · días destino</span></div>
+        <div class="ac-k"><b>${+filas.reduce((s, x) => s + x.c.dias, 0).toFixed(1)} · ${+filas.reduce((s, x) => s + x.c.diasC, 0).toFixed(1)}</b><span>Días patio · días destino</span></div>
         <div class="ac-k"><b>${pesos(tot(filas, "total"))}</b><span>Patio (demoras + diésel)</span></div>
         <div class="ac-k"><b>${pesos(tot(filas, "estadia"))}</b><span>Estadía en destino</span></div>
         <div class="ac-k"><b>${pesos(tot(filas, "recuperado"))}</b><span>Salida anticipada · ${filas.filter((x) => x.c.suma).length} cajas</span></div>
@@ -881,7 +885,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td title="${esc(r.cita)}">${esc(r.cita ? corta(r.cita) : "—")}</td>
           <td title="${esc(r.entrada)}">${esc(corta(r.entrada))}</td><td title="${esc(r.salida)}">${r.salida ? esc(corta(r.salida)) : '<span class="ac-sub">En patio</span>'}</td>
           <td class="n">${c.suma ? `<span class="des ac-ant" title="Llegó ${c.ant} h antes de la cita: se suman a patio">+${c.suma} h anticipada</span>${r.horas ?? 0} + ${c.suma}` : c.anticipada ? `<span class="des" title="Ajuste quitado en el registro">${c.ant} h antes · sin ajuste</span>${r.horas ?? "—"}` : (r.horas ?? "—")}${k.corr && k.corr.salida != null ? ' <span class="ac-corr" title="Salida corregida">✎</span>' : ""}</td><td class="n"><b>${c.ex}</b></td>
-          <td class="n">${c.dias ? `<span class="des">${c.dias} × ${pesos(p.demora)}</span>${pesos(c.demoras)}` : "—"}</td>
+          <td class="n">${c.ex ? `<span class="des">${diasHoras(c.ex)}</span>${pesos(c.demoras)}` : "—"}</td>
           <td class="n">${c.ex ? `<span class="des">${+c.litros.toFixed(2)} L</span>${pesos(c.diesel)}` : "—"}</td>
           <td class="n"><b>${c.total ? pesos(c.total) : "—"}</b></td>
           <td class="n d">${d.transito == null ? "—" : d.transitoCurso ? `<span class="ac-en">${d.transito} h · en curso</span>${r.faltan ? `<span class="des">faltan ${esc(r.faltan)}</span>` : ""}` : `${d.transito} h`}</td>
@@ -889,7 +893,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td class="d">${pu(d.puntualidad)}</td>
           <td class="n d">${d.enCliente == null ? "—" : d.clienteCurso ? `<span class="ac-en">${d.enCliente} h · sin descargar</span>` : `${d.enCliente} h`}${k.corr && k.corr.descargado != null ? ' <span class="ac-corr" title="Descarga corregida">✎</span>' : ""}</td>
           <td class="n d">${d.enCliente == null ? "—" : `${d.desdeCita ? `<span class="des" title="Llegó antes de la cita: las horas libres corren desde la cita">desde la cita · ${d.enClienteCobro} h</span>` : ""}<b>${c.exC}</b>`}</td>
-          <td class="n d">${c.diasC ? `<span class="des">${c.diasC} × ${pesos(p.estadiaDia)}${d.clienteCurso ? " · en curso" : ""}</span>${pesos(c.estadia)}` : "—"}</td>
+          <td class="n d">${c.exC ? `<span class="des">${diasHoras(c.exC)}${d.clienteCurso ? " · en curso" : ""}</span>${pesos(c.estadia)}` : "—"}</td>
           <td class="n"><b>${c.totalGen ? pesos(c.totalGen) : "—"}</b></td>
           <td><select class="ac-sel ${k.estatus === ESTATUS_DEMORA[1] ? "re" : ""}" data-cap="estatus">${ESTATUS_DEMORA.map((e) => `<option ${e === k.estatus ? "selected" : ""}>${e}</option>`).join("")}</select></td>
           <td><input class="ac-in obs" data-cap="obs" value="${esc(k.obs)}" placeholder="Escribir…"></td></tr>`).join("")}
@@ -994,8 +998,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       filas.forEach(({ r, c, k, d, ord, ov }, i) => {
         const fila = ws.getRow(5 + i);
         fila.values = [k.factura || "", r.remolque, r.linea || "", ov.orden ? (/^\d+$/.test(ov.orden) ? num(ov.orden) : ov.orden) : "", ov.cliente, r.destino, r.unidad, fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
-          r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", c.horasCalc, c.ex, c.dias, c.demoras, +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2),
-          d.enCliente ?? "", c.diasC, +c.estadia.toFixed(2), +c.totalGen.toFixed(2), k.estatus, k.obs || ""];
+          r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", c.horasCalc, c.ex, +c.dias.toFixed(2), +c.demoras.toFixed(2), +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2),
+          d.enCliente ?? "", +c.diasC.toFixed(2), +c.estadia.toFixed(2), +c.totalGen.toFixed(2), k.estatus, k.obs || ""];
         fila.height = 20;
         for (let col = 1; col <= NC; col++) {
           const cel = fila.getCell(col);
@@ -1005,6 +1009,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           cel.border = { bottom: { style: "thin", color: { argb: LIN } } };
           if (PESOS.includes(col)) cel.numFmt = '"$"#,##0.00';
           if (col === 15) cel.numFmt = '#,##0.0 "L"';
+          if (col === 13 || col === 19) cel.numFmt = "0.00";
           if (col === 9 || col === 10) cel.numFmt = "dd/mm/yyyy hh:mm";
           if (col === 8) cel.numFmt = /\d:\d/.test(r.cita || "") ? "dd/mm/yyyy hh:mm" : "dd/mm/yyyy";
           if (col === 10 && !r.salida) cel.font = { size: 10, italic: true, color: { argb: GRIS } };
@@ -1142,7 +1147,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <span><b>Ajuste por salida anticipada</b> · llegó <b>${c.ant} h</b> antes de la cita (tolerancia ${p.tolAnticipada} h). Si está marcado, esas horas se suman a las de patio porque la caja debió esperar su cita en patio. Desmárcalo si la salida anticipada fue a petición de LW.</span></label>` : ""}
         <div class="ac-calc">
           <div>Horas patio a cobrar<b>${c.horasCalc} h</b>${c.suma ? `${r.horas ?? 0} + ${c.suma} anticipada` : ""}</div>
-          <div>Total patio<b>${pesos(c.total)}</b>${c.dias} día(s) + diésel</div>
+          <div>Total patio<b>${pesos(c.total)}</b>${diasHoras(c.ex)} + diésel</div>
           <div>Estadía destino<b>${pesos(c.estadia)}</b>${d.enClienteCobro != null ? d.enClienteCobro + " h en cliente" : "sin arribo"}</div>
           <div>Total<b>${pesos(c.totalGen)}</b>${c.totalGen !== base.c.totalGen ? `antes ${pesos(base.c.totalGen)}` : "sin cambio"}</div>
         </div>
