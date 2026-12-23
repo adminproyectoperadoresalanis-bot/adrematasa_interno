@@ -74,7 +74,7 @@
 //      OC y Cliente, más una hoja "Resumen por cliente" (cliente × patio / destino).
 //      VIAJE / KMS / LIQUIDACIÓN (2026-12-23): la tabla de viajes de Adrematasa se pega
 //      en el mismo cuadro (sin encabezados; se reconoce por su forma). Se guarda en
-//      demorasViajes.liq por número de viaje, solo cajas que están en Demoras.
+//      atencion_cliente/demorasLiq (mapa por número de viaje), solo cajas que están en Demoras.
 //      SALIDA ANTICIPADA: si la caja llegó al cliente más de N h (tolerancia,
 //      default 3) antes de la cita, esas horas se suman a las de patio, como si
 //      hubiera salido a tiempo (llegar justo a la cita). Se puede quitar por
@@ -535,7 +535,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
 
   async function cargar() {
     try {
-      const ids = ["despacho", "transito", "cliente", "clientes", "paradas", "demoras", "demorasCaptura", "demorasParametros", "demorasViajes"];
+      const ids = ["despacho", "transito", "cliente", "clientes", "paradas", "demoras", "demorasCaptura", "demorasParametros", "demorasViajes", "demorasLiq"];
       const snaps = await Promise.all(ids.map((id) => getDoc(doc(db, COL, id))));
       escucharOrdenes();
       snaps.forEach((s, k) => {
@@ -543,7 +543,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         if (ids[k] === "clientes") est.mapaClientes = d.mapa || {};
         else if (ids[k] === "paradas") est.paradas = d.mapa || {};
         else if (ids[k] === "demorasCaptura") est.captura = d.mapa || {};
-        else if (ids[k] === "demorasViajes") { est.viajes = d.mapa || {}; est.liq = d.liq || {}; est.meta.demorasTerm = d; }
+        else if (ids[k] === "demorasViajes") { est.viajes = d.mapa || {}; est.meta.demorasTerm = d; }
+        else if (ids[k] === "demorasLiq") { est.liq = d.mapa || {}; }
         else if (ids[k] === "demorasParametros") est.paramDem = { ...PARAM_DEMORAS, ...(d.mapa || {}) };
         else { est.textos[ids[k]] = d.texto || ""; est.meta[ids[k]] = d; }
       });
@@ -649,7 +650,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     const liq = {}; mios.forEach((v) => { liq[v.viaje] = v; });
     const nuevos = mios.filter((v) => !(est.liq || {})[v.viaje]).length;
     try {
-      await setDoc(doc(db, COL, "demorasViajes"), { liq, liqImportadoMs: Date.now(), liqImportadoPor: { uid, nombre: yo.nombre || "" } }, { merge: true });
+      await setDoc(doc(db, COL, "demorasLiq"), { mapa: liq, filas: Object.keys({ ...(est.liq || {}), ...liq }).length, importadoMs: Date.now(), importadoPor: { uid, nombre: yo.nombre || "" } }, { merge: true });
       est.liq = { ...(est.liq || {}), ...liq };
     } catch (e) {
       console.error("atencionCliente: no se pudieron guardar los viajes", e);
