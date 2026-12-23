@@ -17,6 +17,13 @@
 // v7 (2026-12-21): la OC que se muestra es la del CLIENTE (ocCliente): "SU PEDIDO
 // No." de la factura (623256 / PO Walmart), o el PDF "OC CAJA" si no hay factura.
 // La "O.C" del correo (419764) es la ORDEN de LW: se sigue usando como ancla.
+// OC CAJA de Costco: "ORDEN DE COMPRA 796-1117-099" (con guiones); Calidad en
+// Congelados: "Orden de compra # :229" (archivo "OC PARA CAJA ####").
+// También la lee de la CARTA FINAL DE LOTES (Sams) si no hay factura ni OC.
+// Si LW cambió la caja y el PDF de OC trae el nombre de la caja anterior, se
+// empareja por descarte (un PDF sobrante y un renglón sin OC): campo ocDeCaja.
+// Reagendas (sin PDF): la cita nueva hereda OC y factura de otra cita de la misma
+// caja con la misma orden LW (campo heredadoDe).
 // Demoras LW vincula estas órdenes con Pendientes/Terminados por
 // remolque + fecha de cita.
 // ##########################################################################
@@ -33,7 +40,7 @@ const limpia = (t) => String(t || "").replace(/\u00a0/g, " ").replace(/\s+/g, " 
 
 // "CLIENTE: AXIONLOG   OC 425051, ..." → "AXIONLOG"
 function clienteDeAsunto(asunto, cuerpo) {
-  const m = /CLIENTE\s*[:;]\s*([A-Z0-9ÁÉÍÓÚÑ&.\- ]+?)\s+(?:O\.?\s*C\b|\/|$)/i.exec(limpia(asunto));
+  const m = /\bCLIENTE\s*[:;]?\s*([A-Z0-9ÁÉÍÓÚÑ&.\- ]+?)\s+(?:O\.?\s*C\b|\/|$)/i.exec(limpia(asunto));
   if (m) return m[1].trim();
   // "en Tepeji, cliente Costco acorde solicitud, ..." → "Costco" (máx. 3 palabras, sin "acorde/según/les...")
   const b = /cliente\s+([A-Za-zÁÉÍÓÚÑáéíóúñ&. ]+?)\s*[,;.]/i.exec(cuerpo);
@@ -108,11 +115,19 @@ function datosFactura(texto) {
   return { orden, vendidoA, factura, suPedido };
 }
 
+const unicasOC = (xs) => { const vistos = new Set(); return xs.filter((x) => { const k = String(x || "").replace(/\D/g, "") || x; if (!x || vistos.has(k)) return false; vistos.add(k); return true; }); };
+function ocsDeCarta(texto) {
+  const m = /[oó]rdenes\s+de\s+compra\s+que\s+avalan[^:]*:([\s\S]{0,300}?)(?:Cualquier|Atentamente|Saludos|$)/i.exec(String(texto || ""));
+  return m ? [...m[1].matchAll(/\b(\d{5,15})\b/g)].map((x) => x[1]) : [];
+}
+
 // PDF "OC CAJA ####": Nota de Pedido de Axionlog o Purchase Order de Walmart.
 function ocDePdf(texto) {
   const t = String(texto || "");
   return (/Nro\s*de\s*Nota\s*de\s*Pedido\s*(\d{4,15})/i.exec(t) || /Purchase\s*Order\s*Number\s*(\d{4,15})/i.exec(t)
-    || /(?:Orden\s*de\s*Compra|PO\s*Number)\s*(?:No\.?|#|:)?\s*(\d{5,15})/i.exec(t) || [])[1] || "";
+    // Costco: "ORDEN DE COMPRA\n796-1117-099" (con guiones)
+    // Calidad en Congelados (hoja de Numbers): "Orden de compra #   :229"
+    || /(?:Orden\s*de\s*Compra|PO\s*Number)\s*(?:No\.?|#)?\s*:?\s*(\d{3,6}(?:-\d{2,6}){1,3}|\d{3,15})\b/i.exec(t) || [])[1] || "";
 }
 
 async function textoPdf(base64) {
@@ -147,12 +162,21 @@ async function procesarCorreo({ asunto, cuerpo, recibidoUtc, adjuntos }) {
     const oc = ocDePdf(await textoPdf(a.base64));
     if (oc) (ocsPdf[m[1]] = ocsPdf[m[1]] || []).includes(oc) || ocsPdf[m[1]].push(oc);
   }
-  const ocClienteDe = (rem) => [...new Set([...(facturas[rem] && facturas[rem].suPedido ? [facturas[rem].suPedido] : []), ...(ocsPdf[rem] || [])])].join("/");
+  // 1c) "CARTA FINAL DE LOTES CAJA ####" (Sams): "Las órdenes de compra que avalan estos lotes son las
+  // siguientes: 5751584454". Las reagendas solo mandan esta carta, así que también trae la OC.
+  for (const a of adjuntos || []) {
+    const m = /CARTA.*LOTES.*?\b0*(\d{3,6})\b.*\.pdf$/i.exec(a.nombre || "");
+    if (!m || !a.base64 || (ocsPdf[m[1]] || []).length) continue;
+    for (const oc of ocsDeCarta(await textoPdf(a.base64))) (ocsPdf[m[1]] = ocsPdf[m[1]] || []).includes(oc) || ocsPdf[m[1]].push(oc);
+  }
+  // Sin repetir la misma OC escrita distinto (7961117099 en la factura y 796-1117-099 en el PDF de Costco).
+  const ocClienteDe = (rem) => unicasOC([...(facturas[rem] && facturas[rem].suPedido ? [facturas[rem].suPedido] : []), ...(ocsPdf[rem] || [])]).join("/");
 
   // 2) Anclas: órdenes de las facturas, luego las del asunto y las que siguen a "Caja ####" en el cuerpo.
   const anclas = new Map(); // orden → remolque del PDF (o "")
   Object.values(facturas).forEach((f) => { if (f.orden) anclas.set(f.orden, f.remolque); });
-  [...limpia(asunto).matchAll(/\b(\d{6})\b/g)].forEach((m) => { if (!anclas.has(m[1])) anclas.set(m[1], ""); });
+  const delAsunto = new Set();
+  [...limpia(asunto).matchAll(/\b(\d{6})\b/g)].forEach((m) => { if (!anclas.has(m[1])) { anclas.set(m[1], ""); delAsunto.add(m[1]); } });
   [...t.matchAll(/Caja\s*:?\s*\d{3,6}\D{0,40}?\b(\d{6})\b/gi)].forEach((m) => { if (!anclas.has(m[1])) anclas.set(m[1], ""); });
   // Orden antes de la caja: "**427174; Caja 23025"
   [...t.matchAll(/\b(\d{6})\b\D{0,15}Caja\s*:?\s*\d{3,6}/gi)].forEach((m) => { if (!anclas.has(m[1])) anclas.set(m[1], ""); });
@@ -198,7 +222,8 @@ async function procesarCorreo({ asunto, cuerpo, recibidoUtc, adjuntos }) {
   // Una fila por caja + cita; si la caja trae varias órdenes se juntan ("420666/420668/...").
   const filas = [], usadas = new Set(), porClave = {};
   for (const L of lecturas) {
-    if (!L.remolque) { avisos.push(`OC ${L.orden}: no encontré de qué caja es`); continue; }
+    // Una reagenda repite en el asunto las órdenes de todo el embarque: si el correo sí trae alguna caja, las demás no son error.
+    if (!L.remolque) { if (!(delAsunto.has(L.orden) && lecturas.some((x) => x.remolque))) avisos.push(`OC ${L.orden}: no encontré de qué caja es`); continue; }
     if (L.remPdf && L.remCuerpo && L.remPdf !== L.remCuerpo) { avisos.push(`OC ${L.orden}: la factura es de la caja ${L.remPdf} pero el correo la pone en la ${L.remCuerpo} (no se guardó)`); continue; }
     if (!L.fCita) continue; // sin fecha: si trae factura se pega a la orden ya guardada (abajo)
     const id = `${L.remolque}_${L.fCita.slice(6, 10)}${L.fCita.slice(3, 5)}${L.fCita.slice(0, 2)}`;
@@ -220,6 +245,19 @@ async function procesarCorreo({ asunto, cuerpo, recibidoUtc, adjuntos }) {
   }
   // Ordena las órdenes de cada caja como vienen en el correo.
   filas.forEach((x) => { const L = lecturas.find((l) => l.remolque === x.remolque && l.grupo.length > 1); if (L) x.orden = L.grupo.filter((o) => x.orden.split("/").includes(o)).join("/"); });
+  // CAJA CAMBIADA (2026-12-21): LW mueve las órdenes de caja ("muevo las cajas conforme llegan las unidades")
+  // y el PDF de OC conserva el nombre de la caja original: "OC CAJA 26141" para la orden que el cuerpo pone
+  // en la 26100. Si en el correo queda exactamente un PDF de OC sin caja en el cuerpo y exactamente un
+  // renglón sin OC, se emparejan, y el resumen lo dice.
+  const remsFilas = new Set(filas.map((x) => x.remolque));
+  const huerfanos = Object.keys(ocsPdf).filter((r) => !remsFilas.has(r));
+  const sinOC = filas.filter((x) => !x.ocCliente);
+  if (huerfanos.length === 1 && sinOC.length === 1) {
+    sinOC[0].ocCliente = unicasOC(ocsPdf[huerfanos[0]]).join("/");
+    sinOC[0].ocDeCaja = huerfanos[0];
+  } else if (huerfanos.length && sinOC.length) {
+    avisos.push(`PDF de OC de la caja ${huerfanos.join(", ")} sin caja en el correo; cajas sin OC: ${sinOC.map((x) => x.remolque).join(", ")} (captúrala con doble clic)`);
+  }
   // Facturas cuya orden no está en el cuerpo ("ASAP mando factura caja 22038"): se pegan a la orden ya guardada.
   const facturasSueltas = Object.values(facturas).filter((f) => !usadas.has(f.remolque));
   return { filas, facturasSueltas, avisos, ocsPdf };
@@ -248,7 +286,7 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
         avisos.push(`${f.remolque}: llegó la factura (OC ${f.orden}) pero ${docs.length ? "hay varias órdenes de esa caja" : "no hay orden capturada de esa caja"}`);
         continue;
       }
-      const ocC = [...new Set([f.suPedido, ...(ocsPdf[f.remolque] || [])].filter(Boolean))].join("/");
+      const ocC = unicasOC([f.suPedido, ...(ocsPdf[f.remolque] || [])]).join("/");
       lote.set(docs[0].ref, { clienteFactura: f.vendidoA, factura: f.factura, ordenFactura: f.orden, pdfLeido: true, ...(ocC ? { ocCliente: ocC } : {}),
         ordenEnFactura: String(docs[0].data().orden || "").split("/").includes(f.orden), facturaCapturadaPor: usuario, facturaCapturadaMs: Date.now() }, { merge: true });
       facturasPegadas.push(`${f.remolque} | OC ${ocC || "?"} (orden LW ${f.orden}) | factura ${f.factura} | ${f.vendidoA}`);
@@ -256,8 +294,24 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
     }
     if (!filas.length && !facturasPegadas.length && !avisos.length) { res.json({ ok: true, ignorado: true, cajas: [] }); return; }
 
-    filas.forEach((f) => {
-      if (!f.id) { sinFecha.push(f.remolque); return; }
+    const heredadas = [];
+    for (const f of filas) {
+      if (!f.id) { sinFecha.push(f.remolque); continue; }
+      // REAGENDA (2026-12-21): "MISMA OC Y FACTURA, SOLO ENVÍO CARTA FINAL DE LOTES" → la cita nueva no trae
+      // los PDF. Se heredan la OC del cliente y la factura de otra cita de la misma caja con la misma orden LW.
+      if (!f.pdfLeido || !f.ocCliente) {
+        const ords = String(f.orden || "").split("/");
+        const q = await db.collection("ordenes_lw").where("remolque", "==", f.remolque).get();
+        const prev = q.docs.map((d) => ({ id: d.id || String(d.ref).split("/").pop(), x: d.data() }))
+          .filter(({ x }) => String(x.orden || "").split("/").some((o) => ords.includes(o)) && ((!f.ocCliente && x.ocCliente) || (!f.pdfLeido && x.pdfLeido)))
+          .sort((a, b) => (b.id === f.id) - (a.id === f.id) || (b.x.capturadoMs || 0) - (a.x.capturadoMs || 0))[0]; // primero la misma cita ya guardada
+        if (prev) {
+          const x = prev.x; let tomo = false;
+          if (!f.ocCliente && x.ocCliente) { f.ocCliente = x.ocCliente; tomo = true; }
+          if (!f.pdfLeido && x.pdfLeido) { Object.assign(f, { clienteFactura: x.clienteFactura || "", factura: x.factura || "", ordenFactura: x.ordenFactura || "", pdfLeido: true, ordenEnFactura: !!x.ordenEnFactura }); tomo = true; }
+          if (tomo && prev.id !== f.id) { f.heredadoDe = prev.id; heredadas.push(`${f.remolque}: OC y factura de la cita anterior (${x.cita || prev.id})`); }
+        }
+      }
       const { id, ...datos } = f;
       // Si este correo no trae la factura, no se borra la que ya se había leído antes.
       if (!f.pdfLeido) ["clienteFactura", "factura", "ordenFactura", "pdfLeido", "ordenEnFactura"].forEach((k) => delete datos[k]);
@@ -266,12 +320,13 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
         ...datos, asunto: String(b.asunto || "").slice(0, 300), remitente: String(b.remitente || ""),
         recibidoUtc: String(b.recibidoUtc || ""), capturadoPor: usuario, capturadoEn: FieldValue.serverTimestamp(), capturadoMs: Date.now()
       }, { merge: true });
-    });
+    }
     await lote.commit();
     const guardadas = filas.filter((f) => f.id);
     // Texto listo para el MsgBox de la macro (sin comillas; renglones con \n).
-    const resumen = guardadas.map((f) => `${f.remolque} | OC ${f.ocCliente || "sin PDF"} (orden LW ${f.orden}) | cita ${f.cita}${f.folioCita ? " | folio " + f.folioCita : ""} | ${f.clienteFactura || f.clienteCorreo || "sin cliente"}`
+    const resumen = guardadas.map((f) => `${f.remolque} | OC ${f.ocCliente || "sin PDF"}${f.ocDeCaja ? ` (del PDF de la caja ${f.ocDeCaja})` : ""} (orden LW ${f.orden}) | cita ${f.cita}${f.folioCita ? " | folio " + f.folioCita : ""} | ${f.clienteFactura || f.clienteCorreo || "sin cliente"}`
       + (!f.pdfLeido ? " (sin factura PDF)" : !f.ordenEnFactura ? ` (OJO: la factura dice orden ${f.ordenFactura || "?"})` : "")).join("\n")
+      + (heredadas.length ? `\nReagenda, se tomó de la cita anterior: ${heredadas.join("; ")}` : "")
       + (sinFecha.length ? `\nSin fecha de entrega (no se guardaron): ${sinFecha.join(", ")}` : "")
       + (facturasPegadas.length ? `${guardadas.length ? "\n" : ""}Factura agregada a la orden ya capturada:\n${facturasPegadas.join("\n")}` : "")
       + (avisos.length ? `\nREVISAR (no se guardaron):\n${avisos.join("\n")}` : "");
@@ -287,4 +342,4 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
 });
 
 // Para pruebas
-exports._pruebasLW = { procesarCorreo, datosFactura, ocDePdf, cajasDelCuerpo, clienteDeAsunto };
+exports._pruebasLW = { procesarCorreo, datosFactura, ocDePdf, ocsDeCarta, cajasDelCuerpo, clienteDeAsunto };

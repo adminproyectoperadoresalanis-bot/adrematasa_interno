@@ -72,6 +72,9 @@
 //      la tabla: qué cliente genera más demoras, partido en patio y
 //      destino (2026-12-17: Ivan quitó el corte por Estatus, confundía), con los mismos filtros de mes/etapa/cobro. El Excel trae Línea,
 //      OC y Cliente, más una hoja "Resumen por cliente" (cliente × patio / destino).
+//      VIAJE / KMS / LIQUIDACIÓN (2026-12-23): la tabla de viajes de Adrematasa se pega
+//      en el mismo cuadro (sin encabezados; se reconoce por su forma). Se guarda en
+//      demorasViajes.liq por número de viaje, solo cajas que están en Demoras.
 //      SALIDA ANTICIPADA: si la caja llegó al cliente más de N h (tolerancia,
 //      default 3) antes de la cita, esas horas se suman a las de patio, como si
 //      hubiera salido a tiempo (llegar justo a la cita). Se puede quitar por
@@ -204,6 +207,23 @@ function leerTabla(texto, requeridas) {
   const idx = {}; enc.forEach((h, k) => { if (h && !(h in idx)) idx[h] = k; });
   const g = (f, ...nombres) => { for (const n of nombres) { const k = idx[n]; if (k != null && f[k] != null) return String(f[k]).trim(); } return ""; };
   return { filas: filas.filter((f) => g(f, "remolque")), g };
+}
+
+// Tabla de VIAJES de Adrematasa: se copia SIN encabezados (2026-12-23). 29 columnas en este orden
+// (más una primera vacía, la de selección): Viaje, Status Viaje, Ruta, No remitente, Remitente,
+// No destinatario, Destinatario, desc_plaza, id_tipo_operacion, Operacion, kms_viaje, Inicio viaje,
+// Fin viaje, id_personal, nombre, id_operador2, Operador 2, no_liquidacion, Unidad, Linea Rem1,
+// Remolque 1, id_linearem2, id_remolque2, imprime, reembarcado, cambio_hg, id_personal1, id_area, desc_tipo_ruta.
+function modeloViajesLiq(texto) {
+  const out = [];
+  for (const f0 of registrosTSV(texto)) {
+    const f = f0.length >= 30 && !String(f0[0]).trim() ? f0.slice(1) : f0;
+    if (f.length < 21 || !/^\d{5,9}$/.test(String(f[0]).trim()) || !/^[A-Z]$/i.test(String(f[1]).trim()) || msTexto(f[11]) == null) continue;
+    const t = (k) => String(f[k] ?? "").trim();
+    out.push({ viaje: t(0), status: t(1), ruta: t(2), destinatario: t(6), operacion: t(9), kms: t(10), inicio: t(11), fin: t(12),
+      operador: t(14), liq: t(17), unidad: t(18), linea: t(19), remolque: t(20), remolque2: t(22) });
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ modelos
@@ -498,7 +518,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     tab: "resumen", textos: {}, meta: {}, mapaClientes: {}, paradas: {},
     despacho: [], transito: [], cliente: [],
     filtroDesp: null, clienteDesp: null, clienteTr: "", clienteRes: null,
-    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", etapaDem: "todas", mesDem: "", filaMarcada: "", viajes: {}, ordenes: {}, ignoradosDem: 0, antesDem: 0, ordenDem: { col: "", dir: 1 }, fullDem: false, analisisDem: false
+    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", etapaDem: "todas", mesDem: "", filaMarcada: "", viajes: {}, liq: {}, ordenes: {}, ignoradosDem: 0, antesDem: 0, ordenDem: { col: "", dir: 1 }, fullDem: false, analisisDem: false
   };
   contenedor.innerHTML = `<div class="ac"><h2>Atención al Cliente</h2>
     <div class="ac-tabs">
@@ -523,7 +543,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         if (ids[k] === "clientes") est.mapaClientes = d.mapa || {};
         else if (ids[k] === "paradas") est.paradas = d.mapa || {};
         else if (ids[k] === "demorasCaptura") est.captura = d.mapa || {};
-        else if (ids[k] === "demorasViajes") { est.viajes = d.mapa || {}; est.meta.demorasTerm = d; }
+        else if (ids[k] === "demorasViajes") { est.viajes = d.mapa || {}; est.liq = d.liq || {}; est.meta.demorasTerm = d; }
         else if (ids[k] === "demorasParametros") est.paramDem = { ...PARAM_DEMORAS, ...(d.mapa || {}) };
         else { est.textos[ids[k]] = d.texto || ""; est.meta[ids[k]] = d; }
       });
@@ -589,6 +609,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   }
   // Un solo pegado: descargados → se acumulan; no descargados → reemplazan pendientes.
   async function guardarSeguimiento(texto) {
+    const vjs = modeloDemoras(texto) ? [] : modeloViajesLiq(texto);
+    if (vjs.length) return guardarViajesLiq(vjs);
     const modelo = modeloDemoras(texto);
     if (!modelo) return { ok: false, msg: `Esto no parece ${TABLAS.demoras.titulo}: copia desde Adrematasa incluyendo la fila de encabezados.` };
     if (!modelo.length) return { ok: false, msg: "Se reconoció el encabezado pero no hay renglones." };
@@ -618,6 +640,22 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     if (desc.length) partes.push(`${term.length} terminados (${nuevos} nuevos)`);
     if (antes) partes.push(`${antes} terminados con cita antes del ${CORTE_CITA_TXT} ignorados`);
     return { ok: true, msg: `Listo: ${partes.join(", ")}.` };
+  }
+  // Tabla de viajes: solo se guardan los de cajas que están en Demoras (la tabla trae todos los clientes).
+  async function guardarViajesLiq(vjs) {
+    const rems = new Set(est.demoras.map((r) => remNorm(r.remolque)));
+    const mios = vjs.filter((v) => rems.has(remNorm(v.remolque)) || (v.remolque2 && rems.has(remNorm(v.remolque2))));
+    if (!mios.length) return { ok: false, msg: `Se reconocieron ${vjs.length} viajes, pero ninguno es de una caja que esté en Demoras LW. Pega primero Pendientes/Terminados.` };
+    const liq = {}; mios.forEach((v) => { liq[v.viaje] = v; });
+    const nuevos = mios.filter((v) => !(est.liq || {})[v.viaje]).length;
+    try {
+      await setDoc(doc(db, COL, "demorasViajes"), { liq, liqImportadoMs: Date.now(), liqImportadoPor: { uid, nombre: yo.nombre || "" } }, { merge: true });
+      est.liq = { ...(est.liq || {}), ...liq };
+    } catch (e) {
+      console.error("atencionCliente: no se pudieron guardar los viajes", e);
+      return { ok: false, msg: "No se pudo guardar: " + e.message };
+    }
+    return { ok: true, msg: `Listo: ${mios.length} viajes de cajas LW (${nuevos} nuevos, con kms y liquidación); ${vjs.length - mios.length} de otros clientes ignorados.` };
   }
   async function guardarParada(u, idx) {
     const clave = `${u.remolque}|${u.carro}`;
@@ -676,7 +714,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       await setDoc(doc(db, COL, "demorasParametros"), { mapa: est.paramDem, importadoMs: Date.now(), importadoPor: { uid, nombre: yo.nombre || "" } });
     } catch (e) { alertaSuave("No se pudieron guardar los parámetros: " + e.message); }
   }
-  const COLS_DEM = [["factura", "No. factura"], ["revisado", "Revisado"], ["talon", "Talón"], ["remolque", "Remolque"], ["unidad", "Unidad"], ["destino", "Destino"], ["orden", "OC"], ["clienteDest", "Cliente"], ["etapa", "Etapa"],
+  const COLS_DEM = [["factura", "No. factura"], ["revisado", "Revisado"], ["talon", "Talón"], ["remolque", "Remolque"], ["unidad", "Unidad"], ["viaje", "Viaje"], ["kms", "Kms viaje", 1], ["liq", "No. liquidación"], ["destino", "Destino"], ["orden", "OC"], ["clienteDest", "Cliente"], ["etapa", "Etapa"],
     ["cita", "Cita"], ["entrada", "Entrada"], ["salida", "Salida"], ["horas", "Horas patio", 1], ["ex", "Horas a facturar", 1], ["demoras", "Demoras", 1], ["diesel", "Diésel", 1], ["total", "Total patio", 1],
     ["transito", "Tránsito", 1, "d"], ["arribo", "Arribo", 0, "d"], ["puntualidad", "Puntualidad", 0, "d"], ["encliente", "En cliente", 1, "d"], ["exC", "Horas a cobrar", 1, "d"], ["estadia", "Estadía", 1, "d"],
     ["totalGen", "Total", 1], ["estatus", "Estatus"], ["obs", "Observaciones"]];
@@ -700,6 +738,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       case "revisado": return k.revisado ? 1 : 0;
       case "remolque": return num(r.remolque) ?? r.remolque;
       case "unidad": return num(r.unidad) ?? (r.unidad ? r.unidad : -1);
+      case "viaje": return x.vj ? (num(x.vj.viaje) ?? 0) : -1;
+      case "kms": return x.vj ? (num(x.vj.kms) ?? 0) : -1;
+      case "liq": return x.vj && x.vj.liq ? (num(x.vj.liq) ?? 0) : -1;
       case "destino": return norm(r.destino);
       case "orden": return String(x.ov.orden || "");
       case "clienteDest": return norm(x.ov.cliente);
@@ -760,6 +801,23 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
   // OC del cliente (Nota de Pedido / PO Walmart) leída de la factura o del PDF "OC CAJA" (2026-12-21).
   // La "O.C" que escribe LW en el correo (o.orden) es su ORDEN interna: solo se muestra como referencia.
   const ocOrden = (o) => (o && o.ocCliente) || "";
+  // Viaje / kms / liquidación (tabla de viajes de Adrematasa, sin encabezados; 2026-12-23).
+  // Liga: mismo remolque (Remolque 1 o 2) y misma unidad; si hay varios, el que empieza más cerca
+  // después de la entrada a patio. Remolque igual con otra unidad → "por revisar".
+  function viajeDe(r) {
+    const rem = remNorm(r.remolque); if (!rem) return null;
+    const ent = msTexto(r.entrada) ?? msTexto(r.cita), uni = remNorm(r.unidad);
+    let mejor = null;
+    Object.values(est.liq || {}).forEach((v) => {
+      if (remNorm(v.remolque) !== rem && remNorm(v.remolque2) !== rem) return;
+      const ini = msTexto(v.inicio); if (ent != null && ini != null && ini < ent - 2 * 864e5) return; // viaje anterior de esa caja
+      const mismaU = !uni || !v.unidad || remNorm(v.unidad) === uni;
+      const dif = ini != null && ent != null ? ini - ent : 9e15;
+      const sc = (mismaU ? 0 : 1e16) + dif;
+      if (!mejor || sc < mejor.sc) mejor = { sc, v: { ...v, estado: mismaU ? "ok" : "rev" } };
+    });
+    return mejor ? mejor.v : null;
+  }
   const clienteOrden = (o) => (o && (o.clienteFactura || o.clienteCorreo)) || "";
   function filaDem(r0) {
     const p = est.paramDem, k = capDe(r0), r = conCorrecciones(r0, k.corr);
@@ -775,7 +833,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     const ord = ordenDe(r), cr = k.corr || {};
     const ov = { orden: cr.orden != null ? cr.orden : ocOrden(ord && ord.o), cliente: cr.cliente != null ? cr.cliente : clienteOrden(ord && ord.o),
       ordenCorr: cr.orden != null, clienteCorr: cr.cliente != null };
-    return { r, k, d, ord, ov, c: { ...c, ...e, totalGen: c.total + e.estadia, ant, anticipada, suma, horasCalc: (r.horas ?? 0) + suma, recuperado: c.total - base.total } };
+    const vj = viajeDe(r);
+    return { r, k, d, ord, ov, vj, c: { ...c, ...e, totalGen: c.total + e.estadia, ant, anticipada, suma, horasCalc: (r.horas ?? 0) + suma, recuperado: c.total - base.total } };
   }
   // Resumen por cliente: cuánto suma en patio (demoras + diésel) y en destino (estadía).
   const SIN_CLIENTE = "Sin cliente (sin correo)";
@@ -825,7 +884,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div class="ac-par-sep"></div>
       <div><label>Salida anticipada: tolerancia (h)</label><input type="number" min="0" step="1" data-par="tolAnticipada" value="${p.tolAnticipada}"></div></div>`;
     const nTerm = Object.keys(est.viajes).length, mt = est.meta.demorasTerm;
-    const cajas = cajaPegado("demoras").replace("Último pegado:", "Pendientes: último pegado").replace("y pégala aquí.", `y pégala aquí. Pendientes reemplaza a los pendientes; Terminados se va acumulando. Solo cuentan citas del <b>${CORTE_CITA_TXT}</b> en adelante.`)
+    const cajas = cajaPegado("demoras").replace("Último pegado:", "Pendientes: último pegado").replace("y pégala aquí.", `y pégala aquí. Pendientes reemplaza a los pendientes; Terminados se va acumulando. Solo cuentan citas del <b>${CORTE_CITA_TXT}</b> en adelante. Aquí mismo se pega la tabla de <b>Viajes</b> (sin encabezados) para traer viaje, kms y liquidación${Object.keys(est.liq || {}).length ? ` · ${Object.keys(est.liq).length} viajes guardados` : ""}.`)
       .replace(/(<textarea)/, `<span class="ac-sub" style="display:block;margin-top:2px">Terminados guardados: ${nTerm}${mt && mt.importadoMs ? ` · último pegado ${fmtFH(mt.importadoMs)}${mt.importadoPor && mt.importadoPor.nombre ? " por " + esc(mt.importadoPor.nombre) : ""}` : ""}</span>$1`);
     if (!xs.length) return cajas + par;
     const meses = [...new Set(xs.map((r) => mesDe(r.cita || r.entrada)).filter(Boolean))].sort().reverse();
@@ -874,14 +933,18 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         <span class="ac-sub">El Excel descarga solo las revisadas sin factura (renglones en verde).</span></div></div>
       ${est.analisisDem ? vistaAnalisis(enGrupo) : est.clienteDem ? `<div class="ac-filtro"><span class="ac-sub">Cliente: <b>${esc(est.clienteDem)}</b></span> <span class="ac-chip" data-ana-quitar>✕ quitar</span></div>` : ""}
       <div class="ac-scroll"><table class="ac-dem">
-        <thead><tr class="grp"><th colspan="9"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
+        <thead><tr class="grp"><th colspan="12"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
         <tr>${COLS_DEM.map(([id, t, n, cl]) => `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr></thead>
-        <tbody>${ver.map(({ r, c, k, d, ord, ov }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
+        <tbody>${ver.map(({ r, c, k, d, ord, ov, vj }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
           <td><input class="ac-in" data-cap="factura" value="${esc(k.factura)}" placeholder="Capturar…"></td>
           <td><button class="ac-sw ${k.revisado ? "on" : ""}" data-sw aria-label="Revisado"><i></i></button></td>
           <td>${r.talon ? esc(r.talon) : '<span class="ac-sub">—</span>'}</td>
           <td><b>${esc(r.remolque)}</b>${r.cliente && !/lamb/i.test(r.cliente) ? `<span class="des">${esc(r.cliente)}</span>` : ""}</td>
-          <td>${esc(r.unidad)}</td><td class="dst">${esc(r.destino || "—")}</td>
+          <td>${esc(r.unidad)}</td>
+          <td>${vj ? `<b>${esc(vj.viaje)}</b>${vj.estado === "rev" ? `<span class="des ac-ant" title="Otra unidad o fechas lejanas: revisar">por revisar · unidad ${esc(vj.unidad || "—")}</span>` : ""}` : '<span class="ac-sub">—</span>'}</td>
+          <td class="n">${vj && vj.kms !== "" ? esc(vj.kms) : "—"}</td>
+          <td>${vj ? (vj.liq ? esc(vj.liq) : '<span class="ac-sub" title="El viaje aún no tiene liquidación">Sin liquidar</span>') : "—"}</td>
+          <td class="dst">${esc(r.destino || "—")}</td>
           <td>${ov.ordenCorr ? `<b>${esc(ov.orden || "—")}</b> <span class="ac-corr" title="OC corregida${ocOrden(ord && ord.o) ? " · PDF: " + esc(ocOrden(ord.o)) : ""}">✎</span>${ord ? `<span class="des">orden LW ${esc(ord.o.orden || "—")}</span>` : ""}` : ord ? `${ov.orden ? `<b>${esc(ov.orden)}</b>` : '<span class="ac-sub" style="color:var(--wa)" title="El correo no traía la factura ni el PDF de la OC. Se puede capturar con doble clic.">Falta OC</span>'}<span class="des" title="Orden interna de LW (la que escriben como O.C en el correo)">orden LW ${esc(ord.o.orden || "—")}</span>${ord.estado === "rev" ? `<span class="des ac-ant" title="La cita del correo no es la misma que la de Adrematasa (¿se reagendó?)">por revisar · cita correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ord.estado === "sincita" ? `<span class="des" title="Adrematasa todavía no trae cita; se tomó la del correo">cita del correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ""}` : '<span class="ac-sub">Sin correo</span>'}</td>
           <td class="dst">${ov.cliente ? esc(ov.cliente) : '<span class="ac-sub">—</span>'}${ov.clienteCorr ? ` <span class="ac-corr" title="Cliente corregido${ord && clienteOrden(ord.o) ? " · correo/factura: " + esc(clienteOrden(ord.o)) : ""}">✎</span>` : ""}</td>
           <td><span class="ac-et ${ETAPAS_DEM[d.etapa][1]}">${ETAPAS_DEM[d.etapa][0]}</span></td>
@@ -900,7 +963,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td class="n"><b>${c.totalGen ? pesos(c.totalGen) : "—"}</b></td>
           <td><select class="ac-sel ${k.estatus === ESTATUS_DEMORA[1] ? "re" : ""}" data-cap="estatus">${ESTATUS_DEMORA.map((e) => `<option ${e === k.estatus ? "selected" : ""}>${e}</option>`).join("")}</select></td>
           <td><input class="ac-in obs" data-cap="obs" value="${esc(k.obs)}" placeholder="Escribir…"></td></tr>`).join("")}
-        <tr><td colspan="16"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr></tbody>
+        <tr><td colspan="19"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr></tbody>
       </table></div></div>`;
   }
   function cargarExcelJS() {
@@ -976,9 +1039,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       const wb = new ExcelJS.Workbook(); wb.creator = "ADREMATASA Interno"; wb.calcProperties.fullCalcOnLoad = true;
       const ws = wb.addWorksheet("Demoras LW", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
         pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 1 } });
-      const enc = ["No. factura", "Remolque", "Línea", "OC", "Cliente", "Destino", "Unidad", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total patio", "Horas en cliente", "Días estadía", "Estadía destino", "Total", "Estatus", "Observaciones"];
-      const NC = enc.length; // 23
-      ws.columns = [13, 10, 10, 11, 30, 26, 8, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 10, 9, 14, 15, 19, 30].map((w) => ({ width: w }));
+      const enc = ["No. factura", "Remolque", "Línea", "OC", "Cliente", "Destino", "Unidad", "Viaje", "Kms viaje", "No. liquidación", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total patio", "Horas en cliente", "Días estadía", "Estadía destino", "Total", "Estatus", "Observaciones"];
+      const NC = enc.length; // 26
+      ws.columns = [13, 10, 10, 11, 30, 26, 8, 10, 8, 12, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 10, 9, 14, 15, 19, 30].map((w) => ({ width: w }));
       const h = new Date();
       ws.mergeCells("A1:I1"); ws.getCell("A1").value = "Demoras Lamb Weston";
       ws.getCell("A1").font = { size: 16, bold: true, color: { argb: CAFE } };
@@ -988,7 +1051,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       ws.getRow(1).height = 26; ws.getRow(3).height = 6;
       try {
         const logo = wb.addImage({ base64: LOGO_ALANIS.datos, extension: "jpeg" });
-        ws.addImage(logo, { tl: { col: 20.2, row: 0.1 }, ext: { width: 150, height: 44 } });
+        ws.addImage(logo, { tl: { col: 23.2, row: 0.1 }, ext: { width: 150, height: 44 } });
       } catch (e) { console.warn("Excel: sin logo", e); }
       const hr = ws.getRow(4); hr.values = enc; hr.height = 30;
       hr.eachCell((c) => {
@@ -997,32 +1060,32 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
         c.border = { bottom: { style: "medium", color: { argb: ORO } } };
       });
-      const CENTRO = [1, 2, 3, 4, 7, 8, 11, 12, 13, 18, 19], DER = [14, 15, 16, 17, 20, 21], PESOS = [14, 16, 17, 20, 21];
-      filas.forEach(({ r, c, k, d, ord, ov }, i) => {
+      const CENTRO = [1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15, 16, 21, 22], DER = [17, 18, 19, 20, 23, 24], PESOS = [17, 19, 20, 23, 24];
+      filas.forEach(({ r, c, k, d, ord, ov, vj }, i) => {
         const fila = ws.getRow(5 + i);
-        fila.values = [k.factura || "", r.remolque, r.linea || "", ov.orden ? (/^\d+$/.test(ov.orden) ? num(ov.orden) : ov.orden) : "", ov.cliente, r.destino, r.unidad, fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
+        fila.values = [k.factura || "", r.remolque, r.linea || "", ov.orden ? (/^\d+$/.test(ov.orden) ? num(ov.orden) : ov.orden) : "", ov.cliente, r.destino, r.unidad, vj ? (num(vj.viaje) ?? vj.viaje) : "", vj && vj.kms !== "" ? (num(vj.kms) ?? vj.kms) : "", vj && vj.liq ? (num(vj.liq) ?? vj.liq) : "", fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
           r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", c.horasCalc, c.ex, +c.dias.toFixed(2), +c.demoras.toFixed(2), +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2),
           d.enCliente ?? "", +c.diasC.toFixed(2), +c.estadia.toFixed(2), +c.totalGen.toFixed(2), k.estatus, k.obs || ""];
         fila.height = 20;
         for (let col = 1; col <= NC; col++) {
           const cel = fila.getCell(col);
           cel.font = { size: 10, color: { argb: CAFE } };
-          cel.alignment = { vertical: "middle", horizontal: CENTRO.includes(col) ? "center" : DER.includes(col) ? "right" : "left", indent: col >= 22 ? 1 : 0 };
+          cel.alignment = { vertical: "middle", horizontal: CENTRO.includes(col) ? "center" : DER.includes(col) ? "right" : "left", indent: col >= 25 ? 1 : 0 };
           if (i % 2 === 1) cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: CREMA } };
           cel.border = { bottom: { style: "thin", color: { argb: LIN } } };
           if (PESOS.includes(col)) cel.numFmt = '"$"#,##0.00';
-          if (col === 15) cel.numFmt = '#,##0.0 "L"';
-          if (col === 13 || col === 19) cel.numFmt = "0.00";
-          if (col === 9 || col === 10) cel.numFmt = "dd/mm/yyyy hh:mm";
-          if (col === 8) cel.numFmt = /\d:\d/.test(r.cita || "") ? "dd/mm/yyyy hh:mm" : "dd/mm/yyyy";
-          if (col === 10 && !r.salida) cel.font = { size: 10, italic: true, color: { argb: GRIS } };
-          if (col === 21) cel.font = { size: 10, bold: true, color: { argb: CAFE } };
-          if (col === 22 && k.estatus === ESTATUS_DEMORA[1]) cel.font = { size: 10, bold: true, color: { argb: "FFB26A00" } };
+          if (col === 18) cel.numFmt = '#,##0.0 "L"';
+          if (col === 16 || col === 22) cel.numFmt = "0.00";
+          if (col === 12 || col === 13) cel.numFmt = "dd/mm/yyyy hh:mm";
+          if (col === 11) cel.numFmt = /\d:\d/.test(r.cita || "") ? "dd/mm/yyyy hh:mm" : "dd/mm/yyyy";
+          if (col === 13 && !r.salida) cel.font = { size: 10, italic: true, color: { argb: GRIS } };
+          if (col === 24) cel.font = { size: 10, bold: true, color: { argb: CAFE } };
+          if (col === 25 && k.estatus === ESTATUS_DEMORA[1]) cel.font = { size: 10, bold: true, color: { argb: "FFB26A00" } };
         }
       });
       const ini = 5, fin = 4 + filas.length, tr = ws.getRow(fin + 1), L = (n) => String.fromCharCode(64 + n);
       tr.getCell(1).value = "TOTAL"; tr.height = 22;
-      const SUMAS = { 12: "ex", 13: "dias", 14: "demoras", 15: "litros", 16: "diesel", 17: "total", 19: "diasC", 20: "estadia", 21: "totalGen" };
+      const SUMAS = { 15: "ex", 16: "dias", 17: "demoras", 18: "litros", 19: "diesel", 20: "total", 22: "diasC", 23: "estadia", 24: "totalGen" };
       Object.entries(SUMAS).forEach(([cs, key]) => {
         const col = +cs, v = filas.reduce((s2, x) => s2 + x.c[key], 0);
         tr.getCell(col).value = { formula: `SUM(${L(col)}${ini}:${L(col)}${fin})`, result: +v.toFixed(2) };
@@ -1032,9 +1095,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         cel.font = { bold: true, size: 10.5, color: { argb: CAFE } };
         cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TOT } };
         cel.border = { top: { style: "medium", color: { argb: CAFE } } };
-        cel.alignment = { vertical: "middle", horizontal: DER.includes(col) ? "right" : col >= 12 ? "center" : "left" };
+        cel.alignment = { vertical: "middle", horizontal: DER.includes(col) ? "right" : col >= 15 ? "center" : "left" };
         if (PESOS.includes(col)) cel.numFmt = '"$"#,##0.00';
-        if (col === 15) cel.numFmt = '#,##0.0 "L"';
+        if (col === 18) cel.numFmt = '#,##0.0 "L"';
       }
       ws.autoFilter = { from: "A4", to: `${L(NC)}${fin}` };
       hojaResumen(wb, filas, { CAFE, CREMA, ORO, LIN, GRIS, TOT }, h);
@@ -1132,6 +1195,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           ${dato("Unidad", r0.unidad)}${dato("Línea", r0.linea)}${dato("Cliente", r0.cliente)}
           ${dato("Cita", r0.cita)}${dato("Entrada a patio", r0.entrada)}${dato("Horas en patio (pegado)", r0.horas != null ? r0.horas + " h" : "")}
           ${dato("Estatus remolque", r0.status)}${dato("Factura", kb.factura)}${dato("Estatus demora", kb.estatus)}
+          ${(() => { const vj = viajeDe(r0); return vj ? `${dato("Viaje" + (vj.estado === "rev" ? " (por revisar)" : ""), `${vj.viaje} · ${vj.ruta || ""}`)}${dato("Kms viaje", vj.kms)}${dato("No. liquidación", vj.liq || "Sin liquidar")}` : dato("Viaje", "Sin pegar la tabla de viajes"); })()}
           ${ord ? `${dato("Correo LW" + (ord.estado === "rev" ? " (por revisar)" : ""), `Orden LW ${ord.o.orden || "—"}`)}${dato("Cita / folio del correo", `${ord.o.cita || ord.o.fechaCita || ""}${ord.o.folioCita ? " · folio " + ord.o.folioCita : ""}`)}` : dato("Correo LW", "Sin correo capturado")}
         </div>
         <div class="ac-edit"><h4>✎ Corregir orden y cliente</h4><div class="g g2">
