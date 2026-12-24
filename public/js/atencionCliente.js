@@ -75,6 +75,8 @@
 //      VIAJE / KMS / LIQUIDACIÓN (2026-12-23): la tabla de viajes de Adrematasa se pega
 //      en el mismo cuadro (sin encabezados; se reconoce por su forma). Se guarda en
 //      atencion_cliente/demorasLiq (mapa por número de viaje), solo cajas que están en Demoras.
+//      COSTO UNIFICADO (2026-12-24): columna informativa junto a Total patio = horas a
+//      facturar ÷ 24 × parámetro (5,520 por defecto), proporcional, mismas horas libres.
 //      SALIDA ANTICIPADA: si la caja llegó al cliente más de N h (tolerancia,
 //      default 3) antes de la cita, esas horas se suman a las de patio, como si
 //      hubiera salido a tiempo (llegar justo a la cita). Se puede quitar por
@@ -285,7 +287,7 @@ function modeloCliente(texto) {
 }
 
 // Demoras LW
-const PARAM_DEMORAS = { horasLibres: 24, demora: 3780, litrosHora: 2.5, precioDiesel: 29, horasLibresDesc: 24, estadiaDia: 8640, tolAnticipada: 3 };
+const PARAM_DEMORAS = { horasLibres: 24, demora: 3780, litrosHora: 2.5, precioDiesel: 29, horasLibresDesc: 24, estadiaDia: 8640, tolAnticipada: 3, costoUnificado: 5520 };
 const ESTATUS_DEMORA = ["Descarga en tiempo", "Se reagendó"];
 const claveDemora = (rem, entrada) => `${String(rem).replace(/[^A-Za-z0-9]/g, "")}_${String(entrada).replace(/[^0-9ap]/gi, "").toLowerCase()}`;
 // Pegado nuevo = "Vista general" de Adrematasa; el anterior (Horas patio) sigue sirviendo.
@@ -357,7 +359,9 @@ function calcularDemora(r, p) {
   const demoras = (ex / 24) * p.demora;
   const litros = ex * p.litrosHora;
   const diesel = litros * p.precioDiesel;
-  return { ex, dias, demoras, litros, diesel, total: demoras + diesel };
+  // COSTO UNIFICADO (2026-12-24): una sola tarifa por cada 24 h (demora + diésel juntos), proporcional, mismas horas libres.
+  const unificado = (ex / 24) * (p.costoUnificado ?? 5520);
+  return { ex, dias, demoras, litros, diesel, total: demoras + diesel, unificado };
 }
 // 25 h → "1 día + 1 h"
 const diasHoras = (h) => { const d = Math.floor(h / 24), r = +(h - d * 24).toFixed(2); return [d ? `${d} día${d === 1 ? "" : "s"}` : "", r ? `${r} h` : ""].filter(Boolean).join(" + ") || "0 h"; };
@@ -716,7 +720,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     } catch (e) { alertaSuave("No se pudieron guardar los parámetros: " + e.message); }
   }
   const COLS_DEM = [["factura", "No. factura"], ["revisado", "Revisado"], ["talon", "Talón"], ["remolque", "Remolque"], ["unidad", "Unidad"], ["viaje", "Viaje"], ["kms", "Kms viaje", 1], ["liq", "No. liquidación"], ["destino", "Destino"], ["orden", "OC"], ["clienteDest", "Cliente"], ["etapa", "Etapa"],
-    ["cita", "Cita"], ["entrada", "Entrada"], ["salida", "Salida"], ["horas", "Horas patio", 1], ["ex", "Horas a facturar", 1], ["demoras", "Demoras", 1], ["diesel", "Diésel", 1], ["total", "Total patio", 1],
+    ["cita", "Cita"], ["entrada", "Entrada"], ["salida", "Salida"], ["horas", "Horas patio", 1], ["ex", "Horas a facturar", 1], ["demoras", "Demoras", 1], ["diesel", "Diésel", 1], ["total", "Total patio", 1], ["unificado", "Costo unificado", 1],
     ["transito", "Tránsito", 1, "d"], ["arribo", "Arribo", 0, "d"], ["puntualidad", "Puntualidad", 0, "d"], ["encliente", "En cliente", 1, "d"], ["exC", "Horas a cobrar", 1, "d"], ["estadia", "Estadía", 1, "d"],
     ["totalGen", "Total", 1], ["estatus", "Estatus"], ["obs", "Observaciones"]];
   const ORDEN_ETAPA = { patio: 0, salio: 1, transito: 1, cliente: 2, descargada: 3 };
@@ -883,7 +887,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div><label>Horas libres (descarga)</label><input type="number" min="0" step="1" data-par="horasLibresDesc" value="${p.horasLibresDesc}"></div>
       <div><label>Estadía destino ($ por cada 24 h)</label><input type="number" min="0" step="0.01" data-par="estadiaDia" value="${p.estadiaDia}"></div>
       <div class="ac-par-sep"></div>
-      <div><label>Salida anticipada: tolerancia (h)</label><input type="number" min="0" step="1" data-par="tolAnticipada" value="${p.tolAnticipada}"></div></div>`;
+      <div><label>Salida anticipada: tolerancia (h)</label><input type="number" min="0" step="1" data-par="tolAnticipada" value="${p.tolAnticipada}"></div>
+      <div class="ac-par-sep"></div>
+      <div><label>Costo unificado ($ por cada 24 h)</label><input type="number" min="0" step="0.01" data-par="costoUnificado" value="${p.costoUnificado ?? 5520}"></div></div>`;
     const nTerm = Object.keys(est.viajes).length, mt = est.meta.demorasTerm;
     const cajas = cajaPegado("demoras").replace("Último pegado:", "Pendientes: último pegado").replace("y pégala aquí.", `y pégala aquí. Pendientes reemplaza a los pendientes; Terminados se va acumulando. Solo cuentan citas del <b>${CORTE_CITA_TXT}</b> en adelante. Aquí mismo se pega la tabla de <b>Viajes</b> (sin encabezados) para traer viaje, kms y liquidación${Object.keys(est.liq || {}).length ? ` · ${Object.keys(est.liq).length} viajes guardados` : ""}.`)
       .replace(/(<textarea)/, `<span class="ac-sub" style="display:block;margin-top:2px">Terminados guardados: ${nTerm}${mt && mt.importadoMs ? ` · último pegado ${fmtFH(mt.importadoMs)}${mt.importadoPor && mt.importadoPor.nombre ? " por " + esc(mt.importadoPor.nombre) : ""}` : ""}</span>$1`);
@@ -906,7 +912,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     const vista = xs.some((r) => r.vista);
     const pu = (v) => v == null ? "—" : v <= 0 ? `<span class="ac-pu ok">${v < 0 ? Math.abs(v) + " h antes" : "A tiempo"}</span>` : `<span class="ac-pu tarde">${v} h tarde</span>`;
     return `${cajas}${par}
-      <div class="ac-formula"><b>Cálculo (solo patio):</b> Horas a facturar = Horas patio − ${p.horasLibres}. Demoras = Horas a facturar ÷ 24 × ${pesos(p.demora)} (proporcional: días completos + la fracción; p. ej. 25 h = 1 día + 1 h = ${pesos(p.demora * 25 / 24)}). Diésel = Horas a facturar × ${p.litrosHora} L × ${pesos(p.precioDiesel)} (proporcional). Total = Demoras + Diésel. "Se reagendó" es solo informativo. <b>Salida anticipada:</b> si llegó al cliente más de ${p.tolAnticipada} h antes de la cita, esas horas se suman a patio. Doble clic en una fila para ver el registro y corregir fechas (✎).
+      <div class="ac-formula"><b>Cálculo (solo patio):</b> Horas a facturar = Horas patio − ${p.horasLibres}. Demoras = Horas a facturar ÷ 24 × ${pesos(p.demora)} (proporcional: días completos + la fracción; p. ej. 25 h = 1 día + 1 h = ${pesos(p.demora * 25 / 24)}). Diésel = Horas a facturar × ${p.litrosHora} L × ${pesos(p.precioDiesel)} (proporcional). Total = Demoras + Diésel. <b>Costo unificado</b> = Horas a facturar ÷ 24 × ${pesos(p.costoUnificado ?? 5520)} (una sola tarifa, proporcional; <b>solo informativo</b>: se suma en su columna pero no entra en el Total). "Se reagendó" es solo informativo. <b>Salida anticipada:</b> si llegó al cliente más de ${p.tolAnticipada} h antes de la cita, esas horas se suman a patio. Doble clic en una fila para ver el registro y corregir fechas (✎).
         <br><b>Destino:</b> En cliente = Arribo hasta Descargado, o hasta la hora del reporte si sigue sin descargar ("en curso"). Horas a cobrar = horas desde el arribo (o desde la cita, si llegó antes) − ${p.horasLibresDesc}. Estadía = Horas a cobrar ÷ 24 × ${pesos(p.estadiaDia)} (proporcional: días completos + la fracción). Tránsito y puntualidad son informativos. <b>Total = Patio + Estadía.</b>${vista ? "" : ' <span style="color:var(--wa)">Este pegado es el formato anterior: para ver tránsito y destino pega la <b>Vista general</b> de Adrematasa.</span>'}</div>
       <div class="ac-kpis">
         <div class="ac-k"><b>${porEtapa("patio").length}</b><span>En patio</span></div>
@@ -934,7 +940,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         <span class="ac-sub">El Excel descarga solo las revisadas sin factura (renglones en verde).</span></div></div>
       ${est.analisisDem ? vistaAnalisis(enGrupo) : est.clienteDem ? `<div class="ac-filtro"><span class="ac-sub">Cliente: <b>${esc(est.clienteDem)}</b></span> <span class="ac-chip" data-ana-quitar>✕ quitar</span></div>` : ""}
       <div class="ac-scroll"><table class="ac-dem">
-        <thead><tr class="grp"><th colspan="12"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
+        <thead><tr class="grp"><th colspan="12"></th><th colspan="9" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
         <tr>${COLS_DEM.map(([id, t, n, cl]) => `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr></thead>
         <tbody>${ver.map(({ r, c, k, d, ord, ov, vj }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
           <td><input class="ac-in" data-cap="factura" value="${esc(k.factura)}" placeholder="Capturar…"></td>
@@ -955,6 +961,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td class="n">${c.ex ? `<span class="des">${diasHoras(c.ex)}</span>${pesos(c.demoras)}` : "—"}</td>
           <td class="n">${c.ex ? `<span class="des">${+c.litros.toFixed(2)} L</span>${pesos(c.diesel)}` : "—"}</td>
           <td class="n"><b>${c.total ? pesos(c.total) : "—"}</b></td>
+          <td class="n">${c.ex ? `<span class="des">${diasHoras(c.ex)} × ${pesos(p.costoUnificado ?? 5520)}</span><span style="color:var(--g)" title="Informativo: no se suma">${pesos(c.unificado)}</span>` : "—"}</td>
           <td class="n d">${d.transito == null ? "—" : d.transitoCurso ? `<span class="ac-en">${d.transito} h · en curso</span>${r.faltan ? `<span class="des">faltan ${esc(r.faltan)}</span>` : ""}` : `${d.transito} h`}</td>
           <td class="d" title="${esc(r.arribo)}">${r.arribo ? esc(corta(r.arribo)) : "—"}${k.corr && k.corr.arribo != null ? ' <span class="ac-corr" title="Arribo corregido">✎</span>' : ""}</td>
           <td class="d">${pu(d.puntualidad)}</td>
@@ -964,7 +971,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td class="n"><b>${c.totalGen ? pesos(c.totalGen) : "—"}</b></td>
           <td><select class="ac-sel ${k.estatus === ESTATUS_DEMORA[1] ? "re" : ""}" data-cap="estatus">${ESTATUS_DEMORA.map((e) => `<option ${e === k.estatus ? "selected" : ""}>${e}</option>`).join("")}</select></td>
           <td><input class="ac-in obs" data-cap="obs" value="${esc(k.obs)}" placeholder="Escribir…"></td></tr>`).join("")}
-        <tr><td colspan="19"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr></tbody>
+        <tr><td colspan="19"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td class="n" title="Suma informativa: no entra en el Total"><b style="color:var(--g)">${pesos(tot(ver, "unificado"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr></tbody>
       </table></div></div>`;
   }
   function cargarExcelJS() {
@@ -1040,9 +1047,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       const wb = new ExcelJS.Workbook(); wb.creator = "ADREMATASA Interno"; wb.calcProperties.fullCalcOnLoad = true;
       const ws = wb.addWorksheet("Demoras LW", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
         pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 1 } });
-      const enc = ["No. factura", "Remolque", "Línea", "OC", "Cliente", "Destino", "Unidad", "Viaje", "Kms viaje", "No. liquidación", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total patio", "Horas en cliente", "Días estadía", "Estadía destino", "Total", "Estatus", "Observaciones"];
-      const NC = enc.length; // 26
-      ws.columns = [13, 10, 10, 11, 30, 26, 8, 10, 8, 12, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 10, 9, 14, 15, 19, 30].map((w) => ({ width: w }));
+      const enc = ["No. factura", "Remolque", "Línea", "OC", "Cliente", "Destino", "Unidad", "Viaje", "Kms viaje", "No. liquidación", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total patio", "Costo unificado", "Horas en cliente", "Días estadía", "Estadía destino", "Total", "Estatus", "Observaciones"];
+      const NC = enc.length; // 27
+      ws.columns = [13, 10, 10, 11, 30, 26, 8, 10, 8, 12, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 15, 10, 9, 14, 15, 19, 30].map((w) => ({ width: w }));
       const h = new Date();
       ws.mergeCells("A1:I1"); ws.getCell("A1").value = "Demoras Lamb Weston";
       ws.getCell("A1").font = { size: 16, bold: true, color: { argb: CAFE } };
@@ -1052,7 +1059,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       ws.getRow(1).height = 26; ws.getRow(3).height = 6;
       try {
         const logo = wb.addImage({ base64: LOGO_ALANIS.datos, extension: "jpeg" });
-        ws.addImage(logo, { tl: { col: 23.2, row: 0.1 }, ext: { width: 150, height: 44 } });
+        ws.addImage(logo, { tl: { col: 24.2, row: 0.1 }, ext: { width: 150, height: 44 } });
       } catch (e) { console.warn("Excel: sin logo", e); }
       const hr = ws.getRow(4); hr.values = enc; hr.height = 30;
       hr.eachCell((c) => {
@@ -1061,32 +1068,32 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
         c.border = { bottom: { style: "medium", color: { argb: ORO } } };
       });
-      const CENTRO = [1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15, 16, 21, 22], DER = [17, 18, 19, 20, 23, 24], PESOS = [17, 19, 20, 23, 24];
+      const CENTRO = [1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15, 16, 22, 23], DER = [17, 18, 19, 20, 21, 24, 25], PESOS = [17, 19, 20, 21, 24, 25];
       filas.forEach(({ r, c, k, d, ord, ov, vj }, i) => {
         const fila = ws.getRow(5 + i);
         fila.values = [k.factura || "", r.remolque, r.linea || "", ov.orden ? (/^\d+$/.test(ov.orden) ? num(ov.orden) : ov.orden) : "", ov.cliente, r.destino, r.unidad, vj ? (num(vj.viaje) ?? vj.viaje) : "", vj && vj.kms !== "" ? (num(vj.kms) ?? vj.kms) : "", vj && vj.liq ? (num(vj.liq) ?? vj.liq) : "", fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
-          r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", c.horasCalc, c.ex, +c.dias.toFixed(2), +c.demoras.toFixed(2), +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2),
+          r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", c.horasCalc, c.ex, +c.dias.toFixed(2), +c.demoras.toFixed(2), +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2), +c.unificado.toFixed(2),
           d.enCliente ?? "", +c.diasC.toFixed(2), +c.estadia.toFixed(2), +c.totalGen.toFixed(2), k.estatus, k.obs || ""];
         fila.height = 20;
         for (let col = 1; col <= NC; col++) {
           const cel = fila.getCell(col);
           cel.font = { size: 10, color: { argb: CAFE } };
-          cel.alignment = { vertical: "middle", horizontal: CENTRO.includes(col) ? "center" : DER.includes(col) ? "right" : "left", indent: col >= 25 ? 1 : 0 };
+          cel.alignment = { vertical: "middle", horizontal: CENTRO.includes(col) ? "center" : DER.includes(col) ? "right" : "left", indent: col >= 26 ? 1 : 0 };
           if (i % 2 === 1) cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: CREMA } };
           cel.border = { bottom: { style: "thin", color: { argb: LIN } } };
           if (PESOS.includes(col)) cel.numFmt = '"$"#,##0.00';
           if (col === 18) cel.numFmt = '#,##0.0 "L"';
-          if (col === 16 || col === 22) cel.numFmt = "0.00";
+          if (col === 16 || col === 23) cel.numFmt = "0.00";
           if (col === 12 || col === 13) cel.numFmt = "dd/mm/yyyy hh:mm";
           if (col === 11) cel.numFmt = /\d:\d/.test(r.cita || "") ? "dd/mm/yyyy hh:mm" : "dd/mm/yyyy";
           if (col === 13 && !r.salida) cel.font = { size: 10, italic: true, color: { argb: GRIS } };
-          if (col === 24) cel.font = { size: 10, bold: true, color: { argb: CAFE } };
-          if (col === 25 && k.estatus === ESTATUS_DEMORA[1]) cel.font = { size: 10, bold: true, color: { argb: "FFB26A00" } };
+          if (col === 25) cel.font = { size: 10, bold: true, color: { argb: CAFE } };
+          if (col === 26 && k.estatus === ESTATUS_DEMORA[1]) cel.font = { size: 10, bold: true, color: { argb: "FFB26A00" } };
         }
       });
-      const ini = 5, fin = 4 + filas.length, tr = ws.getRow(fin + 1), L = (n) => String.fromCharCode(64 + n);
+      const ini = 5, fin = 4 + filas.length, tr = ws.getRow(fin + 1), L = (n) => (n > 26 ? String.fromCharCode(64 + Math.floor((n - 1) / 26)) : "") + String.fromCharCode(65 + ((n - 1) % 26)); // 27 → AA
       tr.getCell(1).value = "TOTAL"; tr.height = 22;
-      const SUMAS = { 15: "ex", 16: "dias", 17: "demoras", 18: "litros", 19: "diesel", 20: "total", 22: "diasC", 23: "estadia", 24: "totalGen" };
+      const SUMAS = { 15: "ex", 16: "dias", 17: "demoras", 18: "litros", 19: "diesel", 20: "total", 21: "unificado", 23: "diasC", 24: "estadia", 25: "totalGen" };
       Object.entries(SUMAS).forEach(([cs, key]) => {
         const col = +cs, v = filas.reduce((s2, x) => s2 + x.c[key], 0);
         tr.getCell(col).value = { formula: `SUM(${L(col)}${ini}:${L(col)}${fin})`, result: +v.toFixed(2) };
