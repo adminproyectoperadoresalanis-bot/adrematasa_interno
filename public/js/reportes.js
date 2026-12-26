@@ -16,9 +16,9 @@ import {
   fechaEnvioAtaf104, fechaLargaConDia, HORA_ENVIO_ATAF104
 } from "./reportesHtml.js";
 // 2026-11-18 (ATAF104): columna Festivo en el resumen y hoja ATAF104 en la
-// vista previa (solo quien autoriza). El correo del ATAF104 sale solo, 2 días
+// vista previa (solo quien autoriza). El correo del ATAF104 sale solo, 3 días
 // hábiles antes del festivo (automatizacion/generar-y-enviar-ataf104.mjs).
-import { puedeUsarAtaf104, REF_CFG_FESTIVO, REF_ESTADO_FESTIVO, abrirObservacionesAtaf104 } from "./formatoFestivo.js";
+import { puedeUsarAtaf104, REF_CFG_FESTIVO, REF_ESTADO_FESTIVO, REF_FIRMA_ATAF104, abrirObservacionesAtaf104 } from "./formatoFestivo.js";
 // 2026-11-20: correcciones después de nómina pendientes de informar (solo admin).
 import { pintarSeccionCorrecciones } from "./correccionesNomina.js";
 import { correccionesPendientes } from "./reportesHtml.js";
@@ -214,6 +214,7 @@ function construirVista(contenedor, { esAdmin, uid }) {
   let festivos = [];
   let cfgAtaf104 = {};
   let estadoAtaf104 = {};
+  let firmaAtaf104 = ""; // 2026-12-26: firmasPrivadas/ataf104Gerente
   const verAtaf104 = esAdmin && puedeUsarAtaf104();
   onSnapshot(doc(db, "configuracion", "diasFestivos"), (snap) => {
     const lista = snap.exists() && Array.isArray(snap.data().festivos) ? snap.data().festivos : [];
@@ -229,6 +230,7 @@ function construirVista(contenedor, { esAdmin, uid }) {
     }, () => {});
     onSnapshot(REF_CFG_FESTIVO(), (snap) => { cfgAtaf104 = snap.exists() ? snap.data() : {}; renderAvisoAtaf104(); }, () => {});
     onSnapshot(REF_ESTADO_FESTIVO(), (snap) => { estadoAtaf104 = snap.exists() ? snap.data() : {}; renderAvisoAtaf104(); }, () => {});
+    onSnapshot(REF_FIRMA_ATAF104(), (snap) => { firmaAtaf104 = snap.exists() ? (snap.data().imagen || "") : ""; }, () => {});
   }
 
   // Festivos de la semana elegida (o la siguiente) que llevan hoja ATAF104.
@@ -649,7 +651,7 @@ function construirVista(contenedor, { esAdmin, uid }) {
       responsable: responsableAtaf104(mapUsuarios),
       fechaSolicitud: x.estado.enviadoEn ? hoyLocalDe(x.estado.enviadoEn) : x.envio,
       observaciones: ((cfgAtaf104.observaciones || {})[x.festivo.fecha]) || "",
-      logoSrc, conSalto: true
+      logoSrc, firmaSrc: firmaAtaf104, conSalto: true
     }));
     // 2026-11-05: en celular (y en la app instalada) el reporte se abre DENTRO
     // de la app, con barra "‹ Regresar" e "Imprimir / PDF". Antes abría una

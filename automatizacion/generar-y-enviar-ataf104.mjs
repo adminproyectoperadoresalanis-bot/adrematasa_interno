@@ -4,8 +4,8 @@
 // ##########################################################################
 // ATAF104 automático (2026-11-18, pedido de Ivan): "Formato de planeación de
 // personal a laborar — día festivo". Nóminas lo usa para avisar a seguridad
-// quién entra ese día, así que sale SOLO, 2 días hábiles antes del festivo a
-// las 9:00 am (hora de Nuevo Laredo), con las solicitudes de horas extra
+// quién entra ese día, así que sale SOLO, 3 días hábiles antes del festivo a
+// las 9:00 am (eran 2 hasta el 2026-12-26; el cálculo vive en reportesHtml.js) (hora de Nuevo Laredo), con las solicitudes de horas extra
 // APROBADAS a esa hora. El pago va aparte, en el reporte semanal (columna
 // "H Fest"), por eso este formato no viaja en el correo de los jueves.
 //
@@ -24,6 +24,9 @@
 //     demás ven configuracion/ataf104Estado[<fecha>].enviadoEn y no repiten.
 //   - RECORDATORIO a Ivan (campanita + push): desde 1 día hábil antes del
 //     envío a las 9:00 hasta que sale el envío. Una sola vez.
+//   - ESPERA (2026-12-26): si un disparo llega el día de envío entre 5:00 y
+//     8:59, no se va: espera hasta las 9:00 y manda en punto. Así basta con
+//     que GitHub dispare temprano (aunque se atrase) para salir a las 9:00.
 //   - Si a la hora del envío no hay nadie aprobado, no se manda; se avisa a
 //     Ivan una vez y se sigue revisando en cada disparo (si alguien queda
 //     aprobado antes del festivo, sale en ese momento).
@@ -46,8 +49,11 @@ import { dirname, join } from "path";
 import {
   sumarDias, fechaEnvioAtaf104, fechaRecordatorioAtaf104, fechaLargaConDia,
   personasAtaf104, responsableAtaf104, construirPaginaAtaf104, construirHtmlAtaf104,
-  HORA_ENVIO_ATAF104, CORREO_AUTORIZA_ATAF104, escapeHtml
+  HORA_ENVIO_ATAF104, CORREO_AUTORIZA_ATAF104, COLECCION_FIRMAS, DOC_FIRMA_ATAF104, escapeHtml
 } from "../public/js/reportesHtml.js";
+
+// Desde qué hora del día de envío vale la pena quedarse esperando a las 9:00.
+const HORA_INICIO_ESPERA = 5;
 
 const ZONA_HORARIA = "America/Matamoros"; // Nuevo Laredo, Tamps.
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -118,9 +124,13 @@ async function enviarAtaf104({ db, festivo, festivos, listaHoras, mapUsuarios, a
   const logoBuffer = readFileSync(join(__dirname, "..", "public", "img", "logo-alanis.png"));
   const logoSrc = `data:image/png;base64,${logoBuffer.toString("base64")}`;
   const observaciones = ((cfg && cfg.observaciones) || {})[festivo.fecha] || "";
+  // Firma del Gerente del área (2026-12-26): vive en Firestore, no en public/.
+  const snapFirma = await db.collection(COLECCION_FIRMAS).doc(DOC_FIRMA_ATAF104).get();
+  const firmaSrc = snapFirma.exists ? (snapFirma.data().imagen || "") : "";
+  console.log(firmaSrc ? "Firma del gerente: sí." : "Firma del gerente: no hay, el bloque sale en blanco.");
   const pagina = construirPaginaAtaf104({
     fecha: festivo.fecha, festivoNombre: festivo.nombre || "", personas,
-    responsable: responsableAtaf104(mapUsuarios), fechaSolicitud: hoy, observaciones, logoSrc
+    responsable: responsableAtaf104(mapUsuarios), fechaSolicitud: hoy, observaciones, logoSrc, firmaSrc
   });
   const html = construirHtmlAtaf104({ paginaAtaf104: pagina, titulo: `ATAF104 ${festivo.fecha}` });
 
@@ -189,7 +199,7 @@ async function main() {
   const estado = snapEstado.exists ? snapEstado.data() : {};
 
   // ¿Qué festivos tienen algo que hacer hoy?
-  let porEnviar = [], porRecordar = [];
+  let porEnviar = [], porRecordar = [], porEsperar = [];
   if (forzar) {
     const f = fechaForzada ? festivos.find(x => x.fecha === fechaForzada) : festivos.find(x => x.fecha >= ahora.fechaStr);
     if (!f) throw new Error(fechaForzada ? `La fecha ${fechaForzada} no está en el catálogo de festivos.` : "No hay festivos próximos en el catálogo.");
@@ -203,18 +213,30 @@ async function main() {
       console.log(`Festivo ${f.fecha} (${f.nombre || ""}): recordatorio ${recordatorio} 9:00, envío ${envio} 9:00${est.enviadoEn ? `, ya enviado ${est.enviadoEn}` : ""}.`);
       if (est.enviadoEn) return;
       if (yaLlego(ahora, envio)) porEnviar.push(f);
+      else if (ahora.fechaStr === envio && ahora.hora >= HORA_INICIO_ESPERA) porEsperar.push(f);
       else if (yaLlego(ahora, recordatorio) && !est.recordatorioEn) porRecordar.push(f);
     });
   }
   // Paso "revisar" del workflow: solo dice si hay algo que hacer, para no
   // instalar Chromium (1–2 min) en los disparos de todos los días sin festivo.
   if (process.env.SOLO_REVISAR === "true") {
-    const hay = porEnviar.length > 0 || porRecordar.length > 0;
+    const hay = porEnviar.length > 0 || porRecordar.length > 0 || porEsperar.length > 0;
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `accion=${hay ? "si" : "no"}\n`);
     console.log(hay ? "Hay algo que hacer en este disparo." : "Nada que hacer en este disparo.");
     return;
   }
-  if (!porEnviar.length && !porRecordar.length) { console.log("Nada que hacer en este disparo."); return; }
+  if (!porEnviar.length && !porRecordar.length && !porEsperar.length) { console.log("Nada que hacer en este disparo."); return; }
+
+  // Disparo temprano el día de envío: esperar a las 9:00 en punto.
+  if (porEsperar.length) {
+    const minutos = (HORA_ENVIO_ATAF104 - ahora.hora) * 60 - ahora.minuto;
+    console.log(`Día de envío y todavía no son las ${HORA_ENVIO_ATAF104}:00 — espero ${minutos} min.`);
+    await new Promise(r => setTimeout(r, Math.max(0, minutos) * 60000 + 30000));
+    // Otro disparo pudo haberlo mandado mientras esperaba.
+    const estadoAhora = (await db.collection("configuracion").doc("ataf104Estado").get()).data() || {};
+    porEsperar.filter(f => !(estadoAhora[f.fecha] || {}).enviadoEn).forEach(f => porEnviar.push(f));
+    ahora.fechaStr = ahoraEnNuevoLaredo().fechaStr;
+  }
 
   const [snapHoras, snapUsuarios, snapActividades] = await Promise.all([
     db.collection("solicitudes").get(), db.collection("usuarios").get(),
@@ -233,6 +255,11 @@ async function main() {
     await db.collection("configuracion").doc("ataf104Estado").set({ [f.fecha]: { recordatorioEn: new Date().toISOString() } }, { merge: true });
   }
   for (const f of porEnviar) {
+    // Última revisión justo antes de mandar, por si otro disparo ya lo hizo.
+    if (!forzar) {
+      const est = ((await db.collection("configuracion").doc("ataf104Estado").get()).data() || {})[f.fecha] || {};
+      if (est.enviadoEn) { console.log(`ATAF104 ${f.fecha} ya lo mandó otro disparo (${est.enviadoEn}).`); continue; }
+    }
     await enviarAtaf104({ db, festivo: f, festivos, listaHoras, mapUsuarios, actividades, cfg, hoy: ahora.fechaStr, forzado: forzar });
   }
 }

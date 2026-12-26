@@ -20,9 +20,6 @@
 // base64) en vez de calcularse aquí con `window.location.origin` — Node no
 // tiene `window`, así que quien llama decide cómo resolver el logo.
 
-// 2026-12-26: firma del Gerente del área en el ATAF104 (archivo aparte por tamaño).
-import { FIRMA_GERENTE_ATAF104 } from "./firmaAtaf104.js";
-
 export const MESES_ABREV = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 export const MESES_LARGO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 export const DIAS_ABREV = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
@@ -774,7 +771,8 @@ function construirSeccionCorrecciones({ listaHoras, listaFaltas, mapUsuarios }) 
 // automático (automatizacion/generar-y-enviar-ataf104.mjs), así lo que se ve
 // es exactamente lo que se manda.
 //   - Sirve para 2 cosas en 2 momentos: (1) nóminas avisa a seguridad quién
-//     entra → se manda SOLO, 2 días hábiles antes del festivo a las 9:00 am;
+//     entra → se manda SOLO, 3 días hábiles antes del festivo a las 9:00 am
+//     (eran 2 hasta el 2026-12-26; ver DIAS_HABILES_ENVIO_ATAF104);
 //     (2) el pago va en el reporte semanal, columna "H Fest" (arriba).
 //   - Entran solo las solicitudes APROBADAS de la fecha del festivo.
 //   - Área fija "Importaciones"; Puesto = "Puesto · Área" del catálogo.
@@ -782,6 +780,12 @@ function construirSeccionCorrecciones({ listaHoras, listaFaltas, mapUsuarios }) 
 // ============================================================================
 export const AREA_ATAF104 = "Importaciones";
 export const HORA_ENVIO_ATAF104 = 9; // 9:00 am hora de Nuevo Laredo
+// 2026-12-26 (pedido de Ivan): 3 días hábiles antes (antes 2). Ej.: festivo
+// vie 01/01/2027 → sale mar 29/12/2026 9:00 am.
+export const DIAS_HABILES_ENVIO_ATAF104 = 3;
+// Firma del Gerente del área (2026-12-26): colección aparte con regla propia.
+export const COLECCION_FIRMAS = "firmasPrivadas";
+export const DOC_FIRMA_ATAF104 = "ataf104Gerente";
 export const CORREO_AUTORIZA_ATAF104 = "ilanda@alanis.com.mx";
 
 function esDiaHabil(fechaStr, fechasFestivas) {
@@ -798,9 +802,9 @@ export function diasHabilesAntes(fechaStr, n, festivos = []) {
   }
   return d;
 }
-// Día en que sale el ATAF104 de un festivo: 2 días hábiles antes.
+// Día en que sale el ATAF104 de un festivo: DIAS_HABILES_ENVIO_ATAF104 días hábiles antes.
 export function fechaEnvioAtaf104(fechaFestivo, festivos = []) {
-  return diasHabilesAntes(fechaFestivo, 2, festivos);
+  return diasHabilesAntes(fechaFestivo, DIAS_HABILES_ENVIO_ATAF104, festivos);
 }
 // Día del recordatorio: 1 día hábil antes del envío.
 export function fechaRecordatorioAtaf104(fechaFestivo, festivos = []) {
@@ -898,7 +902,11 @@ export function personasAtaf104({ listaHoras, mapUsuarios, fecha, actividades = 
 
 // Hoja ATAF104 (carta vertical). conSalto: true cuando va después de otras
 // hojas (vista previa del reporte semanal).
-export function construirPaginaAtaf104({ fecha, festivoNombre, personas, responsable, fechaSolicitud, observaciones, logoSrc, conSalto = false }) {
+// firmaSrc (2026-12-26): data: URI de la firma del Gerente del área. Vive en
+// firmasPrivadas/ataf104Gerente (solo la lee quien autoriza y la cuenta de
+// servicio del correo), nunca en public/. Si no viene, el bloque sale en blanco.
+export function construirPaginaAtaf104({ fecha, festivoNombre, personas, responsable, fechaSolicitud, observaciones, logoSrc, firmaSrc = "", conSalto = false }) {
+  const firmaOk = typeof firmaSrc === "string" && /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(firmaSrc);
   const filas = personas.map((p, i) => `
       <tr>
         <td class="centrado" style="width:6%;">${i + 1}</td>
@@ -930,7 +938,7 @@ export function construirPaginaAtaf104({ fecha, festivoNombre, personas, respons
       <div class="a-caja" style="white-space:pre-wrap;">${escapeHtml(observaciones || "")}</div>
       <div class="a-sec">4. AUTORIZACIONES</div>
       <div class="a-firmas">
-        <div><div class="a-firmado"><img class="a-firma-img" src="${FIRMA_GERENTE_ATAF104}" alt=""><div class="a-nombre">${escapeHtml(responsable || "")}</div><div class="l"></div></div><b>GERENTE DEL ÁREA</b>Nombre y firma<br><br>Fecha: ${fechaSolicitud ? fechaDDMMYYYY(fechaSolicitud).split("/").join(" / ") : "____ / ____ / ______"}</div>
+        <div><div class="a-firmado">${firmaOk ? `<img class="a-firma-img" src="${firmaSrc}" alt="">` : ""}<div class="a-nombre">${escapeHtml(responsable || "")}</div><div class="l"></div></div><b>GERENTE DEL ÁREA</b>Nombre y firma<br><br>Fecha: ${fechaSolicitud ? fechaDDMMYYYY(fechaSolicitud).split("/").join(" / ") : "____ / ____ / ______"}</div>
         <div><div class="a-nombre"></div><div class="l"></div><b>GERENCIA DE RECURSOS HUMANOS</b>Nombre y firma<br><br>Fecha: ____ / ____ / ______</div>
         <div><div class="a-nombre"></div><div class="l"></div><b>DIRECCIÓN FINANCIERA</b>Nombre y firma<br><br>Fecha: ____ / ____ / ______</div>
       </div>

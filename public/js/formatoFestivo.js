@@ -5,7 +5,7 @@
 // ATAF104 — piezas de pantalla (2026-11-18, versión final de Ivan).
 // La hoja del formato se arma en reportesHtml.js (construirPaginaAtaf104), la
 // misma que usan la vista previa de Reportes y el correo automático
-// (automatizacion/generar-y-enviar-ataf104.mjs, 2 días hábiles antes del
+// (automatizacion/generar-y-enviar-ataf104.mjs, 3 días hábiles antes del
 // festivo a las 9:00 am). Aquí solo queda:
 //   - puedeUsarAtaf104(): solo quien autoriza ve el ATAF104 en Reportes.
 //   - iniciarConfigFestivo(): Configuración › 1 · RH › destinatarios (Para/CC).
@@ -30,11 +30,15 @@ import {
   doc, getDoc, setDoc, updateDoc, onSnapshot, collection, getDocs
 } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
 import { getAuth } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
-import { CORREO_AUTORIZA_ATAF104, areaExcluidaHorasExtra, actividadesDePuesto } from "./reportesHtml.js";
+import { CORREO_AUTORIZA_ATAF104, DIAS_HABILES_ENVIO_ATAF104, COLECCION_FIRMAS, DOC_FIRMA_ATAF104, areaExcluidaHorasExtra, actividadesDePuesto } from "./reportesHtml.js";
 import { AREAS_DEFAULT } from "./estructuraOrganizacional.js";
 
 export const REF_CFG_FESTIVO = () => doc(db, "configuracion", "ataf104");
 export const REF_ESTADO_FESTIVO = () => doc(db, "configuracion", "ataf104Estado");
+// 2026-12-26: firma del Gerente del área. Regla: solo la lee y escribe quien
+// autoriza (CORREO_AUTORIZA_ATAF104); el correo automático la lee con la
+// cuenta de servicio. Doc: { imagen: "data:image/png;base64,...", actualizadoEn }
+export const REF_FIRMA_ATAF104 = () => doc(db, COLECCION_FIRMAS, DOC_FIRMA_ATAF104);
 
 export function puedeUsarAtaf104() {
   const u = getAuth().currentUser;
@@ -55,7 +59,7 @@ export function iniciarConfigFestivo(cuerpo, resumen) {
   crearTarjetaActividades(cuerpo);
   cuerpo.innerHTML = `
     <p class="nota">
-      El formato ATAF104 (personal que labora en día festivo) se manda <strong>solo</strong>, 2 días hábiles antes de
+      El formato ATAF104 (personal que labora en día festivo) se manda <strong>solo</strong>, ${DIAS_HABILES_ENVIO_ATAF104} días hábiles antes de
       cada festivo a las 9:00 am (hora de Nuevo Laredo), con las solicitudes de horas extra aprobadas a esa hora. Un día
       hábil antes te llega aviso. Aquí defines a quién llega. Separa varios correos con comas.
     </p>
@@ -69,14 +73,26 @@ export function iniciarConfigFestivo(cuerpo, resumen) {
       <label for="ffc-cc" style="display:block; font-weight:600; margin-bottom:4px;">Con copia (CC) — opcional</label>
       <input type="text" id="ffc-cc" style="width:100%;" placeholder="ilanda@alanis.com.mx">
     </div>
-    <div class="acciones-form" style="margin-top:14px;"><button type="button" id="ffc-guardar">Guardar cambios</button></div>`;
+    <div class="acciones-form" style="margin-top:14px;"><button type="button" id="ffc-guardar">Guardar cambios</button></div>
+    ${puedeUsarAtaf104() ? `
+    <div style="margin-top:18px; padding-top:14px; border-top:1px solid #e5ddd0;">
+      <div style="font-weight:600; margin-bottom:4px;">Firma del Gerente del área</div>
+      <p class="nota" style="margin:0 0 8px;">Sale sobre tu nombre en el ATAF104 (vista previa y correo). Solo tú la puedes ver o cambiar; no queda en ningún archivo público. Sube una imagen PNG o JPG de tu firma (si trae fondo blanco, se vuelve transparente).</p>
+      <div id="ffc-firma-vista" style="min-height:70px; display:flex; align-items:center; justify-content:center; background:#fff; border:1px dashed #d8cbb8; border-radius:10px; padding:8px; margin-bottom:8px;"><span class="nota">Cargando…</span></div>
+      <div class="error" id="ffc-firma-error"></div>
+      <div class="acciones-form" style="display:flex; gap:8px; flex-wrap:wrap;">
+        <label class="secundario" style="display:inline-block; padding:8px 12px; border-radius:10px; cursor:pointer;">Subir firma<input type="file" id="ffc-firma-archivo" accept="image/png,image/jpeg" style="display:none;"></label>
+        <button type="button" class="secundario" id="ffc-firma-quitar">Quitar firma</button>
+      </div>
+    </div>` : ""}`;
+  if (puedeUsarAtaf104()) iniciarFirmaAtaf104(cuerpo);
   const inPara = cuerpo.querySelector("#ffc-para"), inCc = cuerpo.querySelector("#ffc-cc");
   onSnapshot(REF_CFG_FESTIVO(), (s) => {
     const d = destinatariosDe(s.exists() ? s.data() : {});
     inPara.value = d.para.join(", ");
     inCc.value = d.cc.join(", ");
     if (resumen) resumen.textContent = d.para.length
-      ? `2 días hábiles antes, 9:00 am · ${d.para.length} destinatario${d.para.length === 1 ? "" : "s"}${d.cc.length ? ` + ${d.cc.length} CC` : ""}`
+      ? `${DIAS_HABILES_ENVIO_ATAF104} días hábiles antes, 9:00 am · ${d.para.length} destinatario${d.para.length === 1 ? "" : "s"}${d.cc.length ? ` + ${d.cc.length} CC` : ""}`
       : "Sin destinatarios todavía";
   });
   cuerpo.querySelector("#ffc-guardar").addEventListener("click", async () => {
@@ -95,6 +111,87 @@ export function iniciarConfigFestivo(cuerpo, resumen) {
       ok.textContent = "Guardado. Se usa en el próximo envío del ATAF104.";
       ok.classList.remove("oculto");
     } catch (x) { e.textContent = "No se pudo guardar: " + x.message; }
+  });
+}
+
+// ---- Firma del Gerente del área (2026-12-26) ----
+function iniciarFirmaAtaf104(cuerpo) {
+  const vista = cuerpo.querySelector("#ffc-firma-vista");
+  const err = cuerpo.querySelector("#ffc-firma-error");
+  const pintar = (src) => {
+    vista.innerHTML = src
+      ? `<img src="${src}" alt="Firma" style="max-height:70px; max-width:100%;">`
+      : `<span class="nota">Sin firma: el bloque "Gerente del área" sale en blanco.</span>`;
+  };
+  onSnapshot(REF_FIRMA_ATAF104(), (s) => pintar(s.exists() ? (s.data().imagen || "") : ""),
+    (x) => { vista.innerHTML = ""; err.textContent = "No se pudo leer la firma: " + x.message; });
+  cuerpo.querySelector("#ffc-firma-archivo").addEventListener("change", async (ev) => {
+    const archivo = ev.target.files && ev.target.files[0];
+    ev.target.value = "";
+    err.textContent = "";
+    if (!archivo) return;
+    try {
+      const imagen = await prepararFirma(archivo);
+      await setDoc(REF_FIRMA_ATAF104(), { imagen, actualizadoEn: new Date().toISOString() });
+    } catch (x) { err.textContent = "No se pudo guardar la firma: " + x.message; }
+  });
+  cuerpo.querySelector("#ffc-firma-quitar").addEventListener("click", async () => {
+    if (!confirm("¿Quitar la firma? El ATAF104 saldrá sin firma hasta que subas otra.")) return;
+    try { await setDoc(REF_FIRMA_ATAF104(), { imagen: "", actualizadoEn: new Date().toISOString() }); }
+    catch (x) { err.textContent = "No se pudo quitar: " + x.message; }
+  });
+}
+
+// Prepara la firma: si no trae transparencia, vuelve transparente el fondo
+// claro; recorta al trazo y la deja en máx. 420 px de ancho. Devuelve un
+// data: URI PNG. Lo ideal es subir el PNG transparente ya limpio.
+function prepararFirma(archivo) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(archivo);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      // 1) A tamaño de trabajo (máx. 1200 px de ancho).
+      const e1 = Math.min(1, 1200 / img.naturalWidth);
+      const W = Math.max(1, Math.round(img.naturalWidth * e1));
+      const H = Math.max(1, Math.round(img.naturalHeight * e1));
+      const cv = document.createElement("canvas");
+      cv.width = W; cv.height = H;
+      const cx = cv.getContext("2d");
+      cx.drawImage(img, 0, 0, W, H);
+      const datos = cx.getImageData(0, 0, W, H);
+      const p = datos.data;
+      let opaca = true;
+      for (let i = 3; i < p.length; i += 4) { if (p[i] < 250) { opaca = false; break; } }
+      // 2) Fondo claro → transparente; restos tenues → fuera.
+      for (let i = 0; i < p.length; i += 4) {
+        if (opaca) {
+          const lum = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+          p[i + 3] = Math.max(0, Math.min(255, Math.round((200 - lum) * 3)));
+        }
+        if (p[i + 3] < 40) p[i + 3] = 0;
+      }
+      // 3) Recorte al trazo.
+      let x0 = W, y0 = H, x1 = -1, y1 = -1;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        if (p[(y * W + x) * 4 + 3] > 80) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      }
+      if (x1 < 0) { reject(new Error("no se encontró el trazo de la firma en la imagen.")); return; }
+      cx.putImageData(datos, 0, 0);
+      const m = 6;
+      x0 = Math.max(0, x0 - m); y0 = Math.max(0, y0 - m); x1 = Math.min(W - 1, x1 + m); y1 = Math.min(H - 1, y1 + m);
+      const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+      // 4) Tamaño final.
+      const e2 = Math.min(1, 420 / cw);
+      const out = document.createElement("canvas");
+      out.width = Math.max(1, Math.round(cw * e2)); out.height = Math.max(1, Math.round(ch * e2));
+      out.getContext("2d").drawImage(cv, x0, y0, cw, ch, 0, 0, out.width, out.height);
+      const dataUrl = out.toDataURL("image/png");
+      if (dataUrl.length > 700000) { reject(new Error("la imagen tiene demasiado ruido; sube una foto con fondo blanco parejo o el PNG ya limpio.")); return; }
+      resolve(dataUrl);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("no se pudo abrir la imagen.")); };
+    img.src = url;
   });
 }
 

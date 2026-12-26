@@ -977,5 +977,17 @@ service cloud.firestore {
                     && request.resource.data.enviadoEn == null;
       allow delete: if esAdmin() && resource.data.enviadoEn == null;
     }
+
+    // Firma autógrafa del Gerente del área para el ATAF104 (2026-12-26).
+    // Solo la lee y la cambia quien autoriza el ATAF104; el correo automático
+    // la lee con la cuenta de servicio (no pasa por estas reglas).
+    match /firmasPrivadas/{id} {
+      allow read: if esAdmin() && request.auth.token.email == 'ilanda@alanis.com.mx';
+      allow write: if esAdmin() && request.auth.token.email == 'ilanda@alanis.com.mx'
+                   && id == 'ataf104Gerente'
+                   && request.resource.data.keys().hasOnly(['imagen', 'actualizadoEn'])
+                   && request.resource.data.imagen is string
+                   && request.resource.data.imagen.size() < 800000;
+    }
   }
 }
