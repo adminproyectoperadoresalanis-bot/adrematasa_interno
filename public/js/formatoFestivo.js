@@ -73,18 +73,18 @@ export function iniciarConfigFestivo(cuerpo, resumen) {
       <label for="ffc-cc" style="display:block; font-weight:600; margin-bottom:4px;">Con copia (CC) — opcional</label>
       <input type="text" id="ffc-cc" style="width:100%;" placeholder="ilanda@alanis.com.mx">
     </div>
-    <div class="acciones-form" style="margin-top:14px;"><button type="button" id="ffc-guardar">Guardar cambios</button></div>
     ${puedeUsarAtaf104() ? `
-    <div style="margin-top:18px; padding-top:14px; border-top:1px solid #e5ddd0;">
+    <div style="margin-top:18px; padding-top:14px; border-top:1px solid #e5ddd0; margin-bottom:6px;">
       <div style="font-weight:600; margin-bottom:4px;">Firma del Gerente del área</div>
       <p class="nota" style="margin:0 0 8px;">Sale sobre tu nombre en el ATAF104 (vista previa y correo). Solo tú la puedes ver o cambiar; no queda en ningún archivo público. Sube una imagen PNG o JPG de tu firma (si trae fondo blanco, se vuelve transparente).</p>
       <div id="ffc-firma-vista" style="min-height:70px; display:flex; align-items:center; justify-content:center; background:#fff; border:1px dashed #d8cbb8; border-radius:10px; padding:8px; margin-bottom:8px;"><span class="nota">Cargando…</span></div>
       <div class="error" id="ffc-firma-error"></div>
       <div class="acciones-form" style="display:flex; gap:8px; flex-wrap:wrap;">
-        <label class="secundario" style="display:inline-block; padding:8px 12px; border-radius:10px; cursor:pointer;">Subir firma<input type="file" id="ffc-firma-archivo" accept="image/png,image/jpeg" style="display:none;"></label>
+        <label class="secundario" style="display:inline-block; padding:10px 14px; border-radius:10px; cursor:pointer; font-weight:600;">Subir firma<input type="file" id="ffc-firma-archivo" accept="image/png,image/jpeg" style="display:none;"></label>
         <button type="button" class="secundario" id="ffc-firma-quitar">Quitar firma</button>
       </div>
-    </div>` : ""}`;
+    </div>` : ""}
+    <div class="acciones-form" style="margin-top:14px;"><button type="button" id="ffc-guardar">Guardar cambios</button></div>`;
   if (puedeUsarAtaf104()) iniciarFirmaAtaf104(cuerpo);
   const inPara = cuerpo.querySelector("#ffc-para"), inCc = cuerpo.querySelector("#ffc-cc");
   onSnapshot(REF_CFG_FESTIVO(), (s) => {
