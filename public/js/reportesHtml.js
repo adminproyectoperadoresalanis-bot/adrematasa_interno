@@ -20,6 +20,9 @@
 // base64) en vez de calcularse aquí con `window.location.origin` — Node no
 // tiene `window`, así que quien llama decide cómo resolver el logo.
 
+// 2026-12-26: firma del Gerente del área en el ATAF104 (archivo aparte por tamaño).
+import { FIRMA_GERENTE_ATAF104 } from "./firmaAtaf104.js";
+
 export const MESES_ABREV = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 export const MESES_LARGO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 export const DIAS_ABREV = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
@@ -627,9 +630,11 @@ export const CSS_REPORTE = `
   .pagina-ataf104 .a-caja { border:1px solid #444; padding:6px 9px; font-size:10px; min-height:40px; }
   .pagina-ataf104 .a-caja ol { margin:0; padding-left:18px; }
   .pagina-ataf104 .a-caja li { margin:2px 0; }
-  .pagina-ataf104 .a-firmas { display:flex; justify-content:space-around; margin-top:34px; font-size:9px; text-align:center; break-inside: avoid; }
+  .pagina-ataf104 .a-firmas { display:flex; justify-content:space-around; margin-top:56px; font-size:9px; text-align:center; break-inside: avoid; }
   .pagina-ataf104 .a-firmas > div { width:30%; }
   .pagina-ataf104 .a-firmas .l { border-top:1px solid #999; margin:0 12% 3px; }
+  .pagina-ataf104 .a-firmas .a-firmado { position:relative; }
+  .pagina-ataf104 .a-firmas .a-firma-img { position:absolute; left:50%; bottom:-4px; transform:translateX(-50%); height:62px; width:auto; pointer-events:none; }
   .pagina-ataf104 .a-firmas .a-nombre { font-size:10px; font-weight:bold; margin-bottom:2px; min-height:14px; }
   .pagina-ataf104 .a-firmas b { display:block; }
   .pagina-ataf104 .a-leyenda { text-align:center; font-size:8px; font-style:italic; color:#666; margin-top:10px; }
@@ -925,7 +930,7 @@ export function construirPaginaAtaf104({ fecha, festivoNombre, personas, respons
       <div class="a-caja" style="white-space:pre-wrap;">${escapeHtml(observaciones || "")}</div>
       <div class="a-sec">4. AUTORIZACIONES</div>
       <div class="a-firmas">
-        <div><div class="a-nombre">${escapeHtml(responsable || "")}</div><div class="l"></div><b>GERENTE DEL ÁREA</b>Nombre y firma<br><br>Fecha: ${fechaSolicitud ? fechaDDMMYYYY(fechaSolicitud).split("/").join(" / ") : "____ / ____ / ______"}</div>
+        <div><div class="a-firmado"><img class="a-firma-img" src="${FIRMA_GERENTE_ATAF104}" alt=""><div class="a-nombre">${escapeHtml(responsable || "")}</div><div class="l"></div></div><b>GERENTE DEL ÁREA</b>Nombre y firma<br><br>Fecha: ${fechaSolicitud ? fechaDDMMYYYY(fechaSolicitud).split("/").join(" / ") : "____ / ____ / ______"}</div>
         <div><div class="a-nombre"></div><div class="l"></div><b>GERENCIA DE RECURSOS HUMANOS</b>Nombre y firma<br><br>Fecha: ____ / ____ / ______</div>
         <div><div class="a-nombre"></div><div class="l"></div><b>DIRECCIÓN FINANCIERA</b>Nombre y firma<br><br>Fecha: ____ / ____ / ______</div>
       </div>
