@@ -51,6 +51,8 @@
 // renglones de RH, las pestañas de Operadores/Tráfico) se despliega en la
 // barra, debajo del área. En celular todo sigue igual (menú inferior +
 // Utilidades). Los estilos de la barra van en inyectarEstilosLateral().
+// 2026-12-28 (pedido de Ivan): Tráfico → "Análisis de capacidad" (capacidadExpo.js):
+// carros de exportación en tránsito cargado y su llegada estimada a Nuevo Laredo.
 
 // Catálogo de opciones de Utilidades — lo usa configuracion.js para armar las
 // columnas de la tabla de accesos. Al agregar una opción nueva basta con
@@ -255,11 +257,12 @@ const OPCION_RENTABILIDAD = {
 const OPCION_TRAFICO = {
   id: "trafico",
   etiqueta: "Tráfico",
-  descripcion: "Turnos · Asignación · Actualizaciones",
+  descripcion: "Turnos · Asignación · Actualizaciones · Capacidad",
   subtabs: [
     { id: "operadoresTurnos", etiqueta: "Turnos" },
     { id: "traficoAsignacion", etiqueta: "Asignación" },
-    { id: "traficoActualizaciones", etiqueta: "Actualizaciones" }
+    { id: "traficoActualizaciones", etiqueta: "Actualizaciones" },
+    { id: "traficoCapacidad", etiqueta: "Análisis de capacidad" } // 2026-12-28 (capacidadExpo.js)
   ]
 };
 

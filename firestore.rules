@@ -965,6 +965,17 @@ service cloud.firestore {
         && (!('texto' in request.resource.data) || (request.resource.data.texto is string && request.resource.data.texto.size() < 900000));
     }
 
+    // Tráfico → Análisis de capacidad (2026-12-28): último pegado de Tránsito
+    // Exportación (expo) y parámetros del cálculo de llegada a Nuevo Laredo.
+    match /trafico_capacidad/{id} {
+      allow read: if usuarioActivoValido() && tieneAccesoUtilidad('trafico');
+      allow write: if usuarioActivoValido() && tieneAccesoUtilidad('trafico')
+        && id in ['expo', 'parametros']
+        && request.resource.data.keys().hasOnly(['texto', 'importadoMs', 'importadoPor', 'mapa'])
+        && request.resource.data.importadoPor.uid == request.auth.uid
+        && (!('texto' in request.resource.data) || (request.resource.data.texto is string && request.resource.data.texto.size() < 900000));
+    }
+
     match /bitacora_acciones_operadores/{id} {
       allow read: if esAdmin();
       allow write: if false;

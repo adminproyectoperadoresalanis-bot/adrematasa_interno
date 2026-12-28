@@ -43,6 +43,7 @@ import { iniciarAtencionCliente } from "./atencionCliente.js"; // 2026-12-02
 import { iniciarAnalisisGrafica } from "./analisisGrafica.js"; // 2026-11-21
 import { iniciarPanelGeneral } from "./panelGeneral.js"; // 2026-10-31: Panel por área para todos los roles
 import { iniciarActualizaciones } from "./actualizaciones.js"; // 2026-10-31: Tráfico → Actualizaciones
+import { iniciarCapacidad } from "./capacidadExpo.js"; // 2026-12-28: Tráfico → Análisis de capacidad
 import "./actualizacion.js"; // 2026-10-28: cinta "Hay una versión nueva"
 import { iniciarAsistencia } from "./asistencia.js";
 import { iniciarInventario } from "./inventario.js";
@@ -430,6 +431,7 @@ onAuthStateChanged(auth, async (user) => {
       operadoresTurnos: (c) => iniciarTurnos(c, datosUsuario, user.uid),
       traficoAsignacion: (c) => iniciarAsignacion(c, datosUsuario),
       traficoActualizaciones: (c) => iniciarActualizaciones(c),
+      traficoCapacidad: (c) => iniciarCapacidad(c, datosUsuario, user.uid),
       operadoresAsistencia: (c) => iniciarAsistencia(c),
       inventario: (c) => iniciarInventario(c, datosUsuario, user.uid),
       mantenimiento: (c) => iniciarMantenimiento(c, datosUsuario, user.uid),
@@ -471,6 +473,7 @@ onAuthStateChanged(auth, async (user) => {
       operadoresTurnos: (c) => iniciarTurnos(c, datosUsuario, user.uid),
       traficoAsignacion: (c) => iniciarAsignacion(c, datosUsuario),
       traficoActualizaciones: (c) => iniciarActualizaciones(c),
+      traficoCapacidad: (c) => iniciarCapacidad(c, datosUsuario, user.uid),
       operadoresAsistencia: (c) => iniciarAsistencia(c),
       inventario: (c) => iniciarInventario(c, datosUsuario, user.uid),
       mantenimiento: (c) => iniciarMantenimiento(c, datosUsuario, user.uid),
@@ -500,6 +503,7 @@ onAuthStateChanged(auth, async (user) => {
       operadoresTurnos: (c) => iniciarTurnos(c, datosUsuario, user.uid),
       traficoAsignacion: (c) => iniciarAsignacion(c, datosUsuario),
       traficoActualizaciones: (c) => iniciarActualizaciones(c),
+      traficoCapacidad: (c) => iniciarCapacidad(c, datosUsuario, user.uid),
       operadoresAsistencia: (c) => iniciarAsistencia(c),
       inventario: (c) => iniciarInventario(c, datosUsuario, user.uid),
       mantenimiento: (c) => iniciarMantenimiento(c, datosUsuario, user.uid),
