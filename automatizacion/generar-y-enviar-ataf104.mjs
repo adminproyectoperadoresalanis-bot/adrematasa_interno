@@ -19,14 +19,14 @@
 // GitHub no es puntual con `schedule` (llegó a atrasar horas). Por eso no se
 // pregunta "¿son exactamente las 9?", sino "¿ya se abrió la ventana y TODAVÍA
 // no se manda?":
-//   - ENVÍO: desde el día de envío a las 9:00 hasta el día del festivo
+//   - ENVÍO (12:30 pm desde 2026-12-29; antes 9:00): desde el día de envío a la hora de envío hasta el día del festivo
 //     (inclusive). El primer disparo dentro de esa ventana lo manda; los
 //     demás ven configuracion/ataf104Estado[<fecha>].enviadoEn y no repiten.
 //   - RECORDATORIO a Ivan (campanita + push): desde 1 día hábil antes del
-//     envío a las 9:00 hasta que sale el envío. Una sola vez.
+//     envío a la hora de envío hasta que sale el envío. Una sola vez.
 //   - ESPERA (2026-12-26): si un disparo llega el día de envío entre 5:00 y
-//     8:59, no se va: espera hasta las 9:00 y manda en punto. Así basta con
-//     que GitHub dispare temprano (aunque se atrase) para salir a las 9:00.
+//     antes de la hora de envío, no se va: espera y manda en punto. Así basta
+//     con que GitHub dispare temprano (aunque se atrase) para salir a tiempo.
 //   - Si a la hora del envío no hay nadie aprobado, no se manda; se avisa a
 //     Ivan una vez y se sigue revisando en cada disparo (si alguien queda
 //     aprobado antes del festivo, sale en ese momento).
@@ -49,11 +49,11 @@ import { dirname, join } from "path";
 import {
   sumarDias, fechaEnvioAtaf104, fechaRecordatorioAtaf104, fechaLargaConDia,
   personasAtaf104, responsableAtaf104, construirPaginaAtaf104, construirHtmlAtaf104,
-  HORA_ENVIO_ATAF104, CORREO_AUTORIZA_ATAF104, COLECCION_FIRMAS, DOC_FIRMA_ATAF104, escapeHtml
+  HORA_ENVIO_ATAF104, MINUTO_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, yaPasoHoraEnvioAtaf104, CORREO_AUTORIZA_ATAF104, COLECCION_FIRMAS, DOC_FIRMA_ATAF104, escapeHtml
 } from "../public/js/reportesHtml.js";
 
-// Desde qué hora del día de envío vale la pena quedarse esperando a las 9:00.
-const HORA_INICIO_ESPERA = 5;
+// Desde qué hora del día de envío vale la pena quedarse esperando la hora de envío.
+const HORA_INICIO_ESPERA = 8;
 
 const ZONA_HORARIA = "America/Matamoros"; // Nuevo Laredo, Tamps.
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -74,7 +74,7 @@ function ahoraEnNuevoLaredo() {
 }
 
 // ¿"ahora" ya pasó de fecha a las HORA_ENVIO?
-const yaLlego = (ahora, fecha) => ahora.fechaStr > fecha || (ahora.fechaStr === fecha && ahora.hora >= HORA_ENVIO_ATAF104);
+const yaLlego = (ahora, fecha) => yaPasoHoraEnvioAtaf104(ahora.fechaStr, ahora.hora, ahora.minuto, fecha);
 
 async function uidDeIvan(db) {
   const snap = await db.collection("usuarios").where("email", "==", CORREO_AUTORIZA_ATAF104).limit(1).get();
@@ -210,7 +210,7 @@ async function main() {
       const envio = fechaEnvioAtaf104(f.fecha, festivos);
       const recordatorio = fechaRecordatorioAtaf104(f.fecha, festivos);
       const est = estado[f.fecha] || {};
-      console.log(`Festivo ${f.fecha} (${f.nombre || ""}): recordatorio ${recordatorio} 9:00, envío ${envio} 9:00${est.enviadoEn ? `, ya enviado ${est.enviadoEn}` : ""}.`);
+      console.log(`Festivo ${f.fecha} (${f.nombre || ""}): recordatorio ${recordatorio} ${TEXTO_HORA_ENVIO_ATAF104}, envío ${envio} ${TEXTO_HORA_ENVIO_ATAF104}${est.enviadoEn ? `, ya enviado ${est.enviadoEn}` : ""}.`);
       if (est.enviadoEn) return;
       if (yaLlego(ahora, envio)) porEnviar.push(f);
       else if (ahora.fechaStr === envio && ahora.hora >= HORA_INICIO_ESPERA) porEsperar.push(f);
@@ -227,10 +227,10 @@ async function main() {
   }
   if (!porEnviar.length && !porRecordar.length && !porEsperar.length) { console.log("Nada que hacer en este disparo."); return; }
 
-  // Disparo temprano el día de envío: esperar a las 9:00 en punto.
+  // Disparo temprano el día de envío: esperar a la hora de envío en punto.
   if (porEsperar.length) {
-    const minutos = (HORA_ENVIO_ATAF104 - ahora.hora) * 60 - ahora.minuto;
-    console.log(`Día de envío y todavía no son las ${HORA_ENVIO_ATAF104}:00 — espero ${minutos} min.`);
+    const minutos = (HORA_ENVIO_ATAF104 * 60 + MINUTO_ENVIO_ATAF104) - (ahora.hora * 60 + ahora.minuto);
+    console.log(`Día de envío y todavía no son las ${TEXTO_HORA_ENVIO_ATAF104} — espero ${minutos} min.`);
     await new Promise(r => setTimeout(r, Math.max(0, minutos) * 60000 + 30000));
     // Otro disparo pudo haberlo mandado mientras esperaba.
     const estadoAhora = (await db.collection("configuracion").doc("ataf104Estado").get()).data() || {};
@@ -251,7 +251,7 @@ async function main() {
     const { personas, pendientes, sinActividades } = personasAtaf104({ listaHoras, mapUsuarios, fecha: f.fecha, actividades });
     const envio = fechaEnvioAtaf104(f.fecha, festivos);
     await avisarAIvan(db, "ATAF104 · mañana sale",
-      `${fechaCortaConDia(envio)} 9:00 am sale el ATAF104 de ${f.nombre || f.fecha} · ${personas.length} aprobada${personas.length === 1 ? "" : "s"}${pendientes.length ? ` · ${pendientes.length} pendiente${pendientes.length === 1 ? "" : "s"}` : ""}${sinActividades.length ? ` · ${sinActividades.length} sin actividades de puesto (${sinActividades.join(", ")})` : ""}. Revisa antes de que salga.`);
+      `${fechaCortaConDia(envio)} ${TEXTO_HORA_ENVIO_ATAF104} sale el ATAF104 de ${f.nombre || f.fecha} · ${personas.length} aprobada${personas.length === 1 ? "" : "s"}${pendientes.length ? ` · ${pendientes.length} pendiente${pendientes.length === 1 ? "" : "s"}` : ""}${sinActividades.length ? ` · ${sinActividades.length} sin actividades de puesto (${sinActividades.join(", ")})` : ""}. Revisa antes de que salga.`);
     await db.collection("configuracion").doc("ataf104Estado").set({ [f.fecha]: { recordatorioEn: new Date().toISOString() } }, { merge: true });
   }
   for (const f of porEnviar) {

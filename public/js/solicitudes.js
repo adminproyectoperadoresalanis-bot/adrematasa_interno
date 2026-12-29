@@ -22,7 +22,7 @@ function hoyLocalIso() {
 import { avisarNuevaSolicitud } from "./avisoNuevaSolicitud.js";
 // ATAF104 (2026-11-18): fecha límite = cuando sale el formato a nóminas.
 import {
-  fechaEnvioAtaf104, fechaLargaConDia, HORA_ENVIO_ATAF104,
+  fechaEnvioAtaf104, fechaLargaConDia, HORA_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, yaPasoHoraEnvioAtaf104,
   MOTIVOS_HORAS_EXTRA, textoMotivoHorasExtra, areaExcluidaHorasExtra, actividadesDePuesto
 } from "./reportesHtml.js";
 // 2026-11-20: el empleado ve si su solicitud se corrigió después de nómina.
@@ -234,13 +234,13 @@ export function iniciarVistaEmpleado(contenedor, datosUsuario, uid) {
     const fecha = inputFecha.value;
     const f = fecha ? festivoDe(fecha) : null;
     if (f) {
-      // Fecha límite: el ATAF104 sale 2 días hábiles antes del festivo a las 9:00 am.
+      // Fecha límite: el ATAF104 sale 3 días hábiles antes del festivo a las 12:30 pm (2026-12-29).
       const envio = fechaEnvioAtaf104(f.fecha, festivos);
       const ahora = new Date();
-      const yaSalio = hoyLocalIso() > envio || (hoyLocalIso() === envio && ahora.getHours() >= HORA_ENVIO_ATAF104);
+      const yaSalio = yaPasoHoraEnvioAtaf104(hoyLocalIso(), ahora.getHours(), ahora.getMinutes(), envio);
       const limite = yaSalio
-        ? `<br><b>El formato de este festivo ya se envió a nóminas (${escapeHtml(fechaLargaConDia(envio))}, ${HORA_ENVIO_ATAF104}:00 am).</b> Esta solicitud ya no entra en la lista que recibe seguridad; avisa a tu jefe.`
-        : `<br>Para que entres en la lista que recibe seguridad, <b>captúrala y que te la aprueben antes del ${escapeHtml(fechaLargaConDia(envio))} a las ${HORA_ENVIO_ATAF104}:00 am</b>.`;
+        ? `<br><b>El formato de este festivo ya se envió a nóminas (${escapeHtml(fechaLargaConDia(envio))}, ${TEXTO_HORA_ENVIO_ATAF104}).</b> Esta solicitud ya no entra en la lista que recibe seguridad; avisa a tu jefe.`
+        : `<br>Para que entres en la lista que recibe seguridad, <b>captúrala y que te la aprueben antes del ${escapeHtml(fechaLargaConDia(envio))} a las ${TEXTO_HORA_ENVIO_ATAF104}</b>.`;
       avisoFestivo.innerHTML = `<div style="border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.5;margin:10px 0;background:#FFF6E0;border:1px solid #E9C46A;color:#6b4a06;">🎉 <b>Día festivo: ${escapeHtml(f.nombre || "")}.</b> Esta solicitud entra al formato ATAF104 (personal que labora en día festivo).${limite}</div>`;
       pintarActividades(true);
       return null;

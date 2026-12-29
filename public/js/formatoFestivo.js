@@ -6,7 +6,7 @@
 // La hoja del formato se arma en reportesHtml.js (construirPaginaAtaf104), la
 // misma que usan la vista previa de Reportes y el correo automático
 // (automatizacion/generar-y-enviar-ataf104.mjs, 3 días hábiles antes del
-// festivo a las 9:00 am). Aquí solo queda:
+// festivo a las 12:30 pm). Aquí solo queda:
 //   - puedeUsarAtaf104(): solo quien autoriza ve el ATAF104 en Reportes.
 //   - iniciarConfigFestivo(): Configuración › 1 · RH › destinatarios (Para/CC).
 //   - abrirObservacionesAtaf104(): "Observaciones adicionales" de un festivo.
@@ -30,7 +30,7 @@ import {
   doc, getDoc, setDoc, updateDoc, onSnapshot, collection, getDocs
 } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
 import { getAuth } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
-import { CORREO_AUTORIZA_ATAF104, DIAS_HABILES_ENVIO_ATAF104, COLECCION_FIRMAS, DOC_FIRMA_ATAF104, areaExcluidaHorasExtra, actividadesDePuesto } from "./reportesHtml.js";
+import { CORREO_AUTORIZA_ATAF104, DIAS_HABILES_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, COLECCION_FIRMAS, DOC_FIRMA_ATAF104, areaExcluidaHorasExtra, actividadesDePuesto } from "./reportesHtml.js";
 import { AREAS_DEFAULT } from "./estructuraOrganizacional.js";
 
 export const REF_CFG_FESTIVO = () => doc(db, "configuracion", "ataf104");
@@ -60,7 +60,7 @@ export function iniciarConfigFestivo(cuerpo, resumen) {
   cuerpo.innerHTML = `
     <p class="nota">
       El formato ATAF104 (personal que labora en día festivo) se manda <strong>solo</strong>, ${DIAS_HABILES_ENVIO_ATAF104} días hábiles antes de
-      cada festivo a las 9:00 am (hora de Nuevo Laredo), con las solicitudes de horas extra aprobadas a esa hora. Un día
+      cada festivo a las ${TEXTO_HORA_ENVIO_ATAF104} (hora de Nuevo Laredo), con las solicitudes de horas extra aprobadas a esa hora. Un día
       hábil antes te llega aviso. Aquí defines a quién llega. Separa varios correos con comas.
     </p>
     <div id="ffc-error" class="error"></div>
@@ -92,7 +92,7 @@ export function iniciarConfigFestivo(cuerpo, resumen) {
     inPara.value = d.para.join(", ");
     inCc.value = d.cc.join(", ");
     if (resumen) resumen.textContent = d.para.length
-      ? `${DIAS_HABILES_ENVIO_ATAF104} días hábiles antes, 9:00 am · ${d.para.length} destinatario${d.para.length === 1 ? "" : "s"}${d.cc.length ? ` + ${d.cc.length} CC` : ""}`
+      ? `${DIAS_HABILES_ENVIO_ATAF104} días hábiles antes, ${TEXTO_HORA_ENVIO_ATAF104} · ${d.para.length} destinatario${d.para.length === 1 ? "" : "s"}${d.cc.length ? ` + ${d.cc.length} CC` : ""}`
       : "Sin destinatarios todavía";
   });
   cuerpo.querySelector("#ffc-guardar").addEventListener("click", async () => {

@@ -4,31 +4,27 @@
 # ##########################################################################
 name: ATAF104 · personal en día festivo (correo automático)
 
-# ATAF104: sale solo 3 días hábiles antes de cada festivo a las 9:00 am de
-# Nuevo Laredo (automatizacion/generar-y-enviar-ataf104.mjs), y un día hábil
-# antes le avisa a Ivan. Corre TODOS los días, varias veces; el script revisa
-# la hora real y si ya se mandó (mismo criterio que el reporte de los jueves).
+# ATAF104: sale solo 3 días hábiles antes de cada festivo a las 12:30 pm de
+# Nuevo Laredo (desde 2026-12-29; antes 9:00), y un día hábil antes le avisa a
+# Ivan. Corre TODOS los días, varias veces; el script revisa la hora real y si
+# ya se mandó (mismo criterio que el reporte de los jueves).
 #
-# 2026-12-26: el 23 dic salió 13:55 en vez de 9:00. En invierno el disparo de
-# las 14:00 UTC caía a las 8:00 (muy temprano, no hacía nada) y el de las
-# 15:00 UTC (9:00) GitHub lo atrasó o lo tiró. Ahora:
-#   - Disparos TEMPRANOS (11:17 a 14:17 UTC = 5:17–8:17 en invierno, 6:17–9:17
-#     en verano). Si uno llega el día de envío antes de las 9:00, el script se
-#     queda esperando y manda a las 9:00 en punto.
-#   - Minuto :17/:47, no en punto: las horas cerradas son las que más atrasa
-#     GitHub.
-#   - Respaldos después de las 9 por si los tempranos no llegan.
+# GitHub no es puntual con `schedule` (el 23 dic salió 13:55 en vez de 9:00):
+#   - Disparos TEMPRANOS (14:17 a 17:17 UTC = 8:17–11:17 en invierno,
+#     9:17–12:17 en verano). Si uno llega el día de envío antes de las 12:30,
+#     el script se queda esperando y manda a las 12:30 en punto.
+#   - Minuto :17/:47, no en punto: las horas cerradas son las que más atrasa.
+#   - Respaldos después de las 12:30 por si los tempranos no llegan.
 #   - concurrency: nunca corren dos a la vez; el que espera en fila ve que ya
 #     se mandó y no repite.
 on:
   schedule:
-    - cron: '17 11 * * *'
-    - cron: '17 12 * * *'
-    - cron: '17 13 * * *'
     - cron: '17 14 * * *'
-    - cron: '47 15 * * *'
+    - cron: '17 15 * * *'
+    - cron: '17 16 * * *'
     - cron: '17 17 * * *'
-    - cron: '47 19 * * *'
+    - cron: '47 18 * * *'
+    - cron: '17 20 * * *'
     - cron: '47 22 * * *'
   workflow_dispatch:
     inputs:
@@ -49,7 +45,7 @@ concurrency:
 jobs:
   ataf104:
     runs-on: ubuntu-latest
-    # Puede quedarse esperando hasta las 9:00 (máx. ~4 h desde las 5:17).
+    # Puede quedarse esperando hasta las 12:30 (máx. ~4 h desde las 8:17).
     timeout-minutes: 300
     steps:
       - name: Descargar el repo
@@ -79,7 +75,7 @@ jobs:
         working-directory: automatizacion
         run: npx playwright install --with-deps chromium
 
-      - name: Mandar el ATAF104 o el recordatorio (espera a las 9:00 si llegó temprano)
+      - name: Mandar el ATAF104 o el recordatorio (espera a las 12:30 si llegó temprano)
         if: steps.revisar.outputs.accion == 'si'
         working-directory: automatizacion
         env:

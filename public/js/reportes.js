@@ -13,7 +13,7 @@ import {
   construirPaginaRH, construirPaginaNomina, construirHtmlReporteCompleto,
   idsIncluidosEnReporte, filtrarPendientes,
   festivosParaAtaf104, personasAtaf104, responsableAtaf104, construirPaginaAtaf104,
-  fechaEnvioAtaf104, fechaLargaConDia, HORA_ENVIO_ATAF104
+  fechaEnvioAtaf104, fechaLargaConDia, HORA_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, yaPasoHoraEnvioAtaf104
 } from "./reportesHtml.js";
 // 2026-11-18 (ATAF104): columna Festivo en el resumen y hoja ATAF104 en la
 // vista previa (solo quien autoriza). El correo del ATAF104 sale solo, 3 días
@@ -255,7 +255,7 @@ function construirVista(contenedor, { esAdmin, uid }) {
     const chip = (txt, fondo, color) => `<span style="display:inline-block;border-radius:10px;padding:1px 8px;font-size:11px;font-weight:600;background:${fondo};color:${color};white-space:nowrap;">${txt}</span>`;
     caja.innerHTML = lista.map(x => {
       const { festivo: f, personas, pendientes, sinActividades, envio, estado } = x;
-      const yaToca = hoy > envio || (hoy === envio && ahora.getHours() >= HORA_ENVIO_ATAF104);
+      const yaToca = yaPasoHoraEnvioAtaf104(hoy, ahora.getHours(), ahora.getMinutes(), envio);
       const estatus = estado.enviadoEn
         ? chip(`Enviado ${new Date(estado.enviadoEn).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}`, "#DCEAF7", "#185FA5")
         : hoy > f.fecha
@@ -271,7 +271,7 @@ function construirVista(contenedor, { esAdmin, uid }) {
         <div style="flex:1;min-width:0;">
           ${incluye}${pendientes.length ? ` ${chip(`${pendientes.length} pendiente${pendientes.length === 1 ? "" : "s"}`, "#FFF1CC", "#8a5a00")}` : ""}<br>
           ${sinActividades && sinActividades.length ? `<div style="margin:4px 0;color:#8a2318;">⚠️ Sin actividades capturadas para su puesto: <b>${sinActividades.map(escapeHtmlCompartido).join(", ")}</b>. Saldrá su motivo; captúralas en Configuración › RH › Actividades por puesto.</div>` : ""}
-          Sale solo, en su propio correo, el <b>${escapeHtmlCompartido(fechaLargaConDia(envio))} a las ${HORA_ENVIO_ATAF104}:00 am</b> · ${estatus}
+          Sale solo, en su propio correo, el <b>${escapeHtmlCompartido(fechaLargaConDia(envio))} a las ${TEXTO_HORA_ENVIO_ATAF104}</b> · ${estatus}
           <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
             <button type="button" class="secundario btn-obs-ataf104" data-fecha="${f.fecha}">Observaciones</button>
             <span class="nota" style="margin:0;">Para reenviar o mandarlo antes: GitHub › Actions › "ATAF104" › Run workflow.</span>

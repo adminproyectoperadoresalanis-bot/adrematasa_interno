@@ -771,7 +771,7 @@ function construirSeccionCorrecciones({ listaHoras, listaFaltas, mapUsuarios }) 
 // automático (automatizacion/generar-y-enviar-ataf104.mjs), así lo que se ve
 // es exactamente lo que se manda.
 //   - Sirve para 2 cosas en 2 momentos: (1) nóminas avisa a seguridad quién
-//     entra → se manda SOLO, 3 días hábiles antes del festivo a las 9:00 am
+//     entra → se manda SOLO, 3 días hábiles antes del festivo a las 12:30 pm
 //     (eran 2 hasta el 2026-12-26; ver DIAS_HABILES_ENVIO_ATAF104);
 //     (2) el pago va en el reporte semanal, columna "H Fest" (arriba).
 //   - Entran solo las solicitudes APROBADAS de la fecha del festivo.
@@ -779,9 +779,17 @@ function construirSeccionCorrecciones({ listaHoras, listaFaltas, mapUsuarios }) 
 //   - Sin filas vacías; el horario es el que capturó el empleado.
 // ============================================================================
 export const AREA_ATAF104 = "Importaciones";
-export const HORA_ENVIO_ATAF104 = 9; // 9:00 am hora de Nuevo Laredo
+// 2026-12-29 (pedido de Ivan): sale a las 12:30 pm hora de Nuevo Laredo (antes 9:00).
+export const HORA_ENVIO_ATAF104 = 12;
+export const MINUTO_ENVIO_ATAF104 = 30;
+export const TEXTO_HORA_ENVIO_ATAF104 = "12:30 pm";
+// ¿Ya pasó la hora de envío? hoyStr "aaaa-mm-dd", hora/minuto locales de Nuevo Laredo.
+export function yaPasoHoraEnvioAtaf104(hoyStr, hora, minuto, fechaEnvio) {
+  if (hoyStr !== fechaEnvio) return hoyStr > fechaEnvio;
+  return hora * 60 + minuto >= HORA_ENVIO_ATAF104 * 60 + MINUTO_ENVIO_ATAF104;
+}
 // 2026-12-26 (pedido de Ivan): 3 días hábiles antes (antes 2). Ej.: festivo
-// vie 01/01/2027 → sale mar 29/12/2026 9:00 am.
+// vie 01/01/2027 → sale mar 29/12/2026 12:30 pm.
 export const DIAS_HABILES_ENVIO_ATAF104 = 3;
 // Firma del Gerente del área (2026-12-26): colección aparte con regla propia.
 export const COLECCION_FIRMAS = "firmasPrivadas";
