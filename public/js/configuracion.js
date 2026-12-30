@@ -271,6 +271,10 @@ export function iniciarConfiguracion(contenedor) {
   iniciarAjustesComercial(contenedor.querySelector("#cfg-comercial"), contenedor.querySelector("#resumen-comercial"));
   // ATAF104 día festivo (2026-11-18): destinatarios por área en configuracion/ataf104.
   iniciarConfigFestivo(contenedor.querySelector("#cfg-festivo-ataf104"), contenedor.querySelector("#resumen-festivo-ataf104"));
+  // Mensajes de "Guardado"/error junto al botón (2026-12-30, pedido de Ivan:
+  // arriba quedaban fuera de vista). También los de bloques que se dibujan después.
+  mensajesJuntoAlBoton(contenedor);
+  new MutationObserver(() => mensajesJuntoAlBoton(contenedor)).observe(contenedor, { childList: true, subtree: true });
 
   // Inventario (2026-10-27): configuracion/inventario { editanPuestos[] }.
   // Lo leen inventario.js (para mostrar edición) y firestore.rules (puedeEditarInventario).
@@ -817,6 +821,30 @@ export function iniciarConfiguracion(contenedor) {
   });
 }
 
+// Mueve cada par <… id="X-error"> + <p id="X-exito"> a un lado del botón de
+// guardar de su bloque: el último .acciones-form que viene después del mensaje
+// dentro del mismo bloque. Los nodos son los mismos (solo cambian de lugar), así
+// que la lógica que ya los tiene en variables sigue funcionando.
+function mensajesJuntoAlBoton(raiz) {
+  raiz.querySelectorAll('[id$="-exito"]').forEach((exito) => {
+    if (exito.closest(".cfg-msg")) return;
+    let bloque = exito.parentElement, destino = null;
+    while (bloque && bloque !== raiz.parentElement && !destino) {
+      const filas = [...bloque.querySelectorAll(".acciones-form")]
+        .filter(a => a.querySelector("button") && (exito.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING));
+      if (filas.length) destino = filas[filas.length - 1];
+      else bloque = bloque.parentElement;
+    }
+    if (!destino) return;
+    const caja = document.createElement("div");
+    caja.className = "cfg-msg";
+    const error = raiz.querySelector("#" + CSS.escape(exito.id.replace(/-exito$/, "-error")));
+    if (error && !error.closest(".cfg-msg") && bloque.contains(error)) caja.appendChild(error);
+    caja.appendChild(exito);
+    destino.appendChild(caja);
+  });
+}
+
 function escapeHtml(texto) {
   const div = document.createElement("div");
   div.textContent = texto || "";
@@ -846,6 +874,9 @@ function inyectarEstilosConfiguracion() {
     .cfg-reservado { border-style: dashed; background: transparent; }
     .cfg-reservado .cfg-fila { cursor: default; }
     .cfg-reservado .cfg-titulo { color: #6b5f52; }
+    .cfg-msg { flex: 1 1 220px; align-self: center; min-width: 0; }
+    .cfg-msg > .nota, .cfg-msg > .error { margin: 0; font-size: 13px; line-height: 1.35; }
+    .cfg-msg > .error:empty { display: none; }
   `;
   document.head.appendChild(estilo);
 }
