@@ -5,8 +5,8 @@
 // ATAF104 — piezas de pantalla (2026-11-18, versión final de Ivan).
 // La hoja del formato se arma en reportesHtml.js (construirPaginaAtaf104), la
 // misma que usan la vista previa de Reportes y el correo automático
-// (automatizacion/generar-y-enviar-ataf104.mjs, 3 días hábiles antes del
-// festivo a las 12:30 pm). Aquí solo queda:
+// (automatizacion/generar-y-enviar-ataf104.mjs, N días hábiles antes del
+// festivo a la hora configurada). Aquí solo queda:
 //   - puedeUsarAtaf104(): solo quien autoriza ve el ATAF104 en Reportes.
 //   - iniciarConfigFestivo(): Configuración › 1 · RH › destinatarios (Para/CC).
 //   - abrirObservacionesAtaf104(): "Observaciones adicionales" de un festivo.
@@ -14,6 +14,7 @@
 // solo admin — no se tocan reglas):
 //   destinatarios: { para: [correos], cc: [correos] }
 //   observaciones: { "<fecha>": "texto" }
+//   horario: { diasHabiles: 3, hora: "12:30" }   (2026-12-30, editable aquí)
 // El envío lo anota el workflow en configuracion/ataf104Estado { "<fecha>": { enviadoEn, ... } }.
 //
 // 2026-11-20: "Actividades por puesto" (tarjeta nueva en Configuración › RH,
@@ -30,7 +31,7 @@ import {
   doc, getDoc, setDoc, updateDoc, onSnapshot, collection, getDocs
 } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-firestore.js";
 import { getAuth } from "https://www.gstatic.com/firebasejs/10.13.2/firebase-auth.js";
-import { CORREO_AUTORIZA_ATAF104, DIAS_HABILES_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, COLECCION_FIRMAS, DOC_FIRMA_ATAF104, areaExcluidaHorasExtra, actividadesDePuesto } from "./reportesHtml.js";
+import { CORREO_AUTORIZA_ATAF104, DIAS_HABILES_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, RANGO_HORA_ATAF104, RANGO_DIAS_ATAF104, aplicarHorarioAtaf104, textoHora12, diasHabilesAntes, fechaLargaConDia, COLECCION_FIRMAS, DOC_FIRMA_ATAF104, areaExcluidaHorasExtra, actividadesDePuesto } from "./reportesHtml.js";
 import { AREAS_DEFAULT } from "./estructuraOrganizacional.js";
 
 export const REF_CFG_FESTIVO = () => doc(db, "configuracion", "ataf104");
@@ -59,12 +60,23 @@ export function iniciarConfigFestivo(cuerpo, resumen) {
   crearTarjetaActividades(cuerpo);
   cuerpo.innerHTML = `
     <p class="nota">
-      El formato ATAF104 (personal que labora en día festivo) se manda <strong>solo</strong>, ${DIAS_HABILES_ENVIO_ATAF104} días hábiles antes de
-      cada festivo a las ${TEXTO_HORA_ENVIO_ATAF104} (hora de Nuevo Laredo), con las solicitudes de horas extra aprobadas a esa hora. Un día
-      hábil antes te llega aviso. Aquí defines a quién llega. Separa varios correos con comas.
+      El formato ATAF104 (personal que labora en día festivo) se manda <strong>solo</strong>, <b id="ffc-txt-dias">${DIAS_HABILES_ENVIO_ATAF104}</b> días hábiles antes de
+      cada festivo a las <b id="ffc-txt-hora">${TEXTO_HORA_ENVIO_ATAF104}</b> (hora de Nuevo Laredo), con las solicitudes de horas extra aprobadas a esa hora. Un día
+      hábil antes te llega aviso. Aquí defines cuándo sale y a quién llega. Separa varios correos con comas.
     </p>
     <div id="ffc-error" class="error"></div>
     <p id="ffc-exito" class="nota oculto" style="color:#1c7a41;"></p>
+    <div style="display:flex; gap:14px; flex-wrap:wrap; margin-bottom:12px;">
+      <div>
+        <label for="ffc-dias" style="display:block; font-weight:600; margin-bottom:4px;">Días hábiles antes del festivo</label>
+        <input type="number" id="ffc-dias" min="${RANGO_DIAS_ATAF104.min}" max="${RANGO_DIAS_ATAF104.max}" step="1" style="width:110px;">
+      </div>
+      <div>
+        <label for="ffc-hora" style="display:block; font-weight:600; margin-bottom:4px;">Hora de envío</label>
+        <input type="time" id="ffc-hora" min="${RANGO_HORA_ATAF104.min}" max="${RANGO_HORA_ATAF104.max}" step="300" style="width:130px;">
+      </div>
+    </div>
+    <p class="nota" id="ffc-proximo" style="margin:-4px 0 12px;"></p>
     <div>
       <label for="ffc-para" style="display:block; font-weight:600; margin-bottom:4px;">Destinatarios (Para)</label>
       <input type="text" id="ffc-para" style="width:100%;" placeholder="nominas@alanis.com.mx">
@@ -87,8 +99,36 @@ export function iniciarConfigFestivo(cuerpo, resumen) {
     <div class="acciones-form" style="margin-top:14px;"><button type="button" id="ffc-guardar">Guardar cambios</button></div>`;
   if (puedeUsarAtaf104()) iniciarFirmaAtaf104(cuerpo);
   const inPara = cuerpo.querySelector("#ffc-para"), inCc = cuerpo.querySelector("#ffc-cc");
+  const inDias = cuerpo.querySelector("#ffc-dias"), inHora = cuerpo.querySelector("#ffc-hora");
+  const pintarProximo = () => {
+    // Vista rápida de cuándo saldría el próximo festivo con lo que está escrito (sin guardar).
+    const caja = cuerpo.querySelector("#ffc-proximo");
+    const hoy = new Date().toLocaleDateString("en-CA");
+    const f = festivosCfg.find(x => x.fecha >= hoy);
+    const dias = Number(inDias.value), hora = inHora.value;
+    if (!f || !Number.isInteger(dias) || !/^\d{2}:\d{2}$/.test(hora)) { caja.textContent = ""; return; }
+    const envio = diasHabilesAntes(f.fecha, dias, festivosCfg);
+    const [h, m] = hora.split(":").map(Number);
+    caja.innerHTML = `Próximo: <b>${esc(f.nombre || f.fecha)}</b> (${esc(fechaLargaConDia(f.fecha))}) → sale el <b>${esc(fechaLargaConDia(envio))} a las ${esc(textoHora12(h, m))}</b>.`
+      + (envio < hoy ? ` <span style="color:#8a2318;">Esa fecha ya pasó: si no se ha enviado, sale en el siguiente disparo.</span>` : "");
+  };
+  let festivosCfg = [];
+  onSnapshot(doc(db, "configuracion", "diasFestivos"), (s) => {
+    const l = s.exists() ? s.data().festivos : null;
+    festivosCfg = (Array.isArray(l) ? l.filter(f => f && f.fecha) : []).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    pintarProximo();
+  }, () => {});
+  inDias.addEventListener("input", pintarProximo);
+  inHora.addEventListener("input", pintarProximo);
   onSnapshot(REF_CFG_FESTIVO(), (s) => {
-    const d = destinatariosDe(s.exists() ? s.data() : {});
+    const datosCfg = s.exists() ? s.data() : {};
+    const d = destinatariosDe(datosCfg);
+    const hz = aplicarHorarioAtaf104(datosCfg);
+    inDias.value = hz.diasHabiles;
+    inHora.value = hz.horaStr;
+    cuerpo.querySelector("#ffc-txt-dias").textContent = hz.diasHabiles;
+    cuerpo.querySelector("#ffc-txt-hora").textContent = TEXTO_HORA_ENVIO_ATAF104;
+    pintarProximo();
     inPara.value = d.para.join(", ");
     inCc.value = d.cc.join(", ");
     if (resumen) resumen.textContent = d.para.length
@@ -102,13 +142,20 @@ export function iniciarConfigFestivo(cuerpo, resumen) {
     const malos = [...para, ...cc].filter(c => !correoValido(c));
     if (!para.length) { e.textContent = 'Agrega al menos un correo en "Destinatarios (Para)".'; return; }
     if (malos.length) { e.textContent = "Correo no válido: " + malos.join(", "); return; }
+    const dias = Number(inDias.value), hora = inHora.value;
+    if (!Number.isInteger(dias) || dias < RANGO_DIAS_ATAF104.min || dias > RANGO_DIAS_ATAF104.max) {
+      e.textContent = `Los días hábiles deben ser de ${RANGO_DIAS_ATAF104.min} a ${RANGO_DIAS_ATAF104.max}.`; return;
+    }
+    if (!/^\d{2}:\d{2}$/.test(hora) || hora < RANGO_HORA_ATAF104.min || hora > RANGO_HORA_ATAF104.max) {
+      e.textContent = `La hora de envío debe ser entre ${RANGO_HORA_ATAF104.min} y ${RANGO_HORA_ATAF104.max} (son las horas en que GitHub revisa).`; return;
+    }
     try {
-      // updateDoc reemplaza "destinatarios" completo sin tocar las observaciones.
+      // updateDoc reemplaza "destinatarios" y "horario" completos sin tocar las observaciones.
       const actual = await getDoc(REF_CFG_FESTIVO());
-      const datos = { destinatarios: { para, cc }, actualizadoEn: new Date().toISOString() };
+      const datos = { destinatarios: { para, cc }, horario: { diasHabiles: dias, hora }, actualizadoEn: new Date().toISOString() };
       if (actual.exists()) await updateDoc(REF_CFG_FESTIVO(), datos);
       else await setDoc(REF_CFG_FESTIVO(), datos);
-      ok.textContent = "Guardado. Se usa en el próximo envío del ATAF104.";
+      ok.textContent = "Guardado. El horario y los destinatarios se usan desde el próximo envío del ATAF104.";
       ok.classList.remove("oculto");
     } catch (x) { e.textContent = "No se pudo guardar: " + x.message; }
   });

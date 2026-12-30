@@ -4,21 +4,23 @@
 # ##########################################################################
 name: ATAF104 · personal en día festivo (correo automático)
 
-# ATAF104: sale solo 3 días hábiles antes de cada festivo a las 12:30 pm de
-# Nuevo Laredo (desde 2026-12-29; antes 9:00), y un día hábil antes le avisa a
-# Ivan. Corre TODOS los días, varias veces; el script revisa la hora real y si
-# ya se mandó (mismo criterio que el reporte de los jueves).
+# ATAF104: sale solo N días hábiles antes de cada festivo a la hora que se
+# define en la app (Configuración › 1 · RH › ATAF104; default 3 días, 12:30 pm,
+# hora de Nuevo Laredo; rango permitido 9:00–16:30). Un día hábil antes le
+# avisa a Ivan. Corre TODOS los días, varias veces; el script revisa la hora
+# real y si ya se mandó (mismo criterio que el reporte de los jueves).
 #
 # GitHub no es puntual con `schedule` (el 23 dic salió 13:55 en vez de 9:00):
-#   - Disparos TEMPRANOS (14:17 a 17:17 UTC = 8:17–11:17 en invierno,
-#     9:17–12:17 en verano). Si uno llega el día de envío antes de las 12:30,
-#     el script se queda esperando y manda a las 12:30 en punto.
+#   - Disparos TEMPRANOS desde 13:17 UTC (7:17 en invierno, 8:17 en verano).
+#     Si uno llega el día de envío hasta 280 min antes de la hora configurada,
+#     el script se queda esperando y manda en punto.
 #   - Minuto :17/:47, no en punto: las horas cerradas son las que más atrasa.
-#   - Respaldos después de las 12:30 por si los tempranos no llegan.
+#   - Respaldos por la tarde por si los tempranos no llegan.
 #   - concurrency: nunca corren dos a la vez; el que espera en fila ve que ya
 #     se mandó y no repite.
 on:
   schedule:
+    - cron: '17 13 * * *'
     - cron: '17 14 * * *'
     - cron: '17 15 * * *'
     - cron: '17 16 * * *'
@@ -45,7 +47,7 @@ concurrency:
 jobs:
   ataf104:
     runs-on: ubuntu-latest
-    # Puede quedarse esperando hasta las 12:30 (máx. ~4 h desde las 8:17).
+    # Puede quedarse esperando hasta la hora de envío (máx. 280 min).
     timeout-minutes: 300
     steps:
       - name: Descargar el repo
@@ -75,7 +77,7 @@ jobs:
         working-directory: automatizacion
         run: npx playwright install --with-deps chromium
 
-      - name: Mandar el ATAF104 o el recordatorio (espera a las 12:30 si llegó temprano)
+      - name: Mandar el ATAF104 o el recordatorio (espera a la hora de envío si llegó temprano)
         if: steps.revisar.outputs.accion == 'si'
         working-directory: automatizacion
         env:

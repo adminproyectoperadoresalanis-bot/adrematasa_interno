@@ -4,8 +4,9 @@
 // ##########################################################################
 // ATAF104 automático (2026-11-18, pedido de Ivan): "Formato de planeación de
 // personal a laborar — día festivo". Nóminas lo usa para avisar a seguridad
-// quién entra ese día, así que sale SOLO, 3 días hábiles antes del festivo a
-// las 9:00 am (eran 2 hasta el 2026-12-26; el cálculo vive en reportesHtml.js) (hora de Nuevo Laredo), con las solicitudes de horas extra
+// quién entra ese día, así que sale SOLO, N días hábiles antes del festivo a
+// la hora configurada (Configuración › RH › ATAF104; default 3 días, 12:30 pm;
+// el cálculo vive en reportesHtml.js) (hora de Nuevo Laredo), con las solicitudes de horas extra
 // APROBADAS a esa hora. El pago va aparte, en el reporte semanal (columna
 // "H Fest"), por eso este formato no viaja en el correo de los jueves.
 //
@@ -19,13 +20,13 @@
 // GitHub no es puntual con `schedule` (llegó a atrasar horas). Por eso no se
 // pregunta "¿son exactamente las 9?", sino "¿ya se abrió la ventana y TODAVÍA
 // no se manda?":
-//   - ENVÍO (12:30 pm desde 2026-12-29; antes 9:00): desde el día de envío a la hora de envío hasta el día del festivo
+//   - ENVÍO (hora configurable desde 2026-12-30): desde el día de envío a la hora de envío hasta el día del festivo
 //     (inclusive). El primer disparo dentro de esa ventana lo manda; los
 //     demás ven configuracion/ataf104Estado[<fecha>].enviadoEn y no repiten.
 //   - RECORDATORIO a Ivan (campanita + push): desde 1 día hábil antes del
 //     envío a la hora de envío hasta que sale el envío. Una sola vez.
-//   - ESPERA (2026-12-26): si un disparo llega el día de envío entre 5:00 y
-//     antes de la hora de envío, no se va: espera y manda en punto. Así basta
+//   - ESPERA (2026-12-26): si un disparo llega el día de envío hasta
+//     MAX_MIN_ESPERA min antes de la hora de envío, no se va: espera y manda en punto. Así basta
 //     con que GitHub dispare temprano (aunque se atrase) para salir a tiempo.
 //   - Si a la hora del envío no hay nadie aprobado, no se manda; se avisa a
 //     Ivan una vez y se sigue revisando en cada disparo (si alguien queda
@@ -49,11 +50,13 @@ import { dirname, join } from "path";
 import {
   sumarDias, fechaEnvioAtaf104, fechaRecordatorioAtaf104, fechaLargaConDia,
   personasAtaf104, responsableAtaf104, construirPaginaAtaf104, construirHtmlAtaf104,
-  HORA_ENVIO_ATAF104, MINUTO_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, yaPasoHoraEnvioAtaf104, CORREO_AUTORIZA_ATAF104, COLECCION_FIRMAS, DOC_FIRMA_ATAF104, escapeHtml
+  HORA_ENVIO_ATAF104, MINUTO_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, yaPasoHoraEnvioAtaf104, aplicarHorarioAtaf104, CORREO_AUTORIZA_ATAF104, COLECCION_FIRMAS, DOC_FIRMA_ATAF104, escapeHtml
 } from "../public/js/reportesHtml.js";
 
-// Desde qué hora del día de envío vale la pena quedarse esperando la hora de envío.
-const HORA_INICIO_ESPERA = 8;
+// Cuánto se queda esperando, como máximo, un disparo que llega temprano el día
+// de envío (el job tiene timeout de 300 min). La hora sale de
+// configuracion/ataf104.horario (2026-12-30), editable en Configuración › RH.
+const MAX_MIN_ESPERA = 280;
 
 const ZONA_HORARIA = "America/Matamoros"; // Nuevo Laredo, Tamps.
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -196,6 +199,9 @@ async function main() {
   const festivos = (snapFestivos.exists && Array.isArray(snapFestivos.data().festivos) ? snapFestivos.data().festivos : [])
     .filter(f => f && f.fecha).sort((a, b) => a.fecha.localeCompare(b.fecha));
   const cfg = snapCfg.exists ? snapCfg.data() : {};
+  const horario = aplicarHorarioAtaf104(cfg);
+  console.log(`Horario configurado: ${horario.diasHabiles} días hábiles antes, ${TEXTO_HORA_ENVIO_ATAF104}.`);
+  const minutosParaHora = () => (HORA_ENVIO_ATAF104 * 60 + MINUTO_ENVIO_ATAF104) - (ahora.hora * 60 + ahora.minuto);
   const estado = snapEstado.exists ? snapEstado.data() : {};
 
   // ¿Qué festivos tienen algo que hacer hoy?
@@ -213,7 +219,7 @@ async function main() {
       console.log(`Festivo ${f.fecha} (${f.nombre || ""}): recordatorio ${recordatorio} ${TEXTO_HORA_ENVIO_ATAF104}, envío ${envio} ${TEXTO_HORA_ENVIO_ATAF104}${est.enviadoEn ? `, ya enviado ${est.enviadoEn}` : ""}.`);
       if (est.enviadoEn) return;
       if (yaLlego(ahora, envio)) porEnviar.push(f);
-      else if (ahora.fechaStr === envio && ahora.hora >= HORA_INICIO_ESPERA) porEsperar.push(f);
+      else if (ahora.fechaStr === envio && minutosParaHora() <= MAX_MIN_ESPERA) porEsperar.push(f);
       else if (yaLlego(ahora, recordatorio) && !est.recordatorioEn) porRecordar.push(f);
     });
   }
@@ -229,7 +235,7 @@ async function main() {
 
   // Disparo temprano el día de envío: esperar a la hora de envío en punto.
   if (porEsperar.length) {
-    const minutos = (HORA_ENVIO_ATAF104 * 60 + MINUTO_ENVIO_ATAF104) - (ahora.hora * 60 + ahora.minuto);
+    const minutos = minutosParaHora();
     console.log(`Día de envío y todavía no son las ${TEXTO_HORA_ENVIO_ATAF104} — espero ${minutos} min.`);
     await new Promise(r => setTimeout(r, Math.max(0, minutos) * 60000 + 30000));
     // Otro disparo pudo haberlo mandado mientras esperaba.

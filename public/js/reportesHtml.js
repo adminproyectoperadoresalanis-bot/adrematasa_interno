@@ -771,26 +771,54 @@ function construirSeccionCorrecciones({ listaHoras, listaFaltas, mapUsuarios }) 
 // automático (automatizacion/generar-y-enviar-ataf104.mjs), así lo que se ve
 // es exactamente lo que se manda.
 //   - Sirve para 2 cosas en 2 momentos: (1) nóminas avisa a seguridad quién
-//     entra → se manda SOLO, 3 días hábiles antes del festivo a las 12:30 pm
-//     (eran 2 hasta el 2026-12-26; ver DIAS_HABILES_ENVIO_ATAF104);
+//     entra → se manda SOLO, N días hábiles antes del festivo a la hora
+//     configurada (default 3 días, 12:30 pm; ver aplicarHorarioAtaf104);
 //     (2) el pago va en el reporte semanal, columna "H Fest" (arriba).
 //   - Entran solo las solicitudes APROBADAS de la fecha del festivo.
 //   - Área fija "Importaciones"; Puesto = "Puesto · Área" del catálogo.
 //   - Sin filas vacías; el horario es el que capturó el empleado.
 // ============================================================================
 export const AREA_ATAF104 = "Importaciones";
-// 2026-12-29 (pedido de Ivan): sale a las 12:30 pm hora de Nuevo Laredo (antes 9:00).
-export const HORA_ENVIO_ATAF104 = 12;
-export const MINUTO_ENVIO_ATAF104 = 30;
-export const TEXTO_HORA_ENVIO_ATAF104 = "12:30 pm";
+// Hora y días de envío (2026-12-29/30, pedido de Ivan): se editan en
+// Configuración › 1 · RH › ATAF104 y se guardan en configuracion/ataf104.horario
+// = { diasHabiles: 3, hora: "12:30" }. Estos valores son el default mientras
+// no se guarde nada. Son "let": quien los importa ve el valor nuevo en cuanto
+// alguien llama aplicarHorarioAtaf104(cfg) (pantallas y correo automático).
+export const RANGO_HORA_ATAF104 = { min: "09:00", max: "16:30" }; // lo cubren los disparos del workflow
+export const RANGO_DIAS_ATAF104 = { min: 1, max: 10 };
+export let HORA_ENVIO_ATAF104 = 12;
+export let MINUTO_ENVIO_ATAF104 = 30;
+export let TEXTO_HORA_ENVIO_ATAF104 = "12:30 pm";
+export let DIAS_HABILES_ENVIO_ATAF104 = 3;
+// "13:05" -> "1:05 pm"
+export function textoHora12(h, m) {
+  const sufijo = h < 12 ? "am" : "pm";
+  const h12 = h % 12 === 0 ? 12 : h % 12;
+  return `${h12}:${String(m).padStart(2, "0")} ${sufijo}`;
+}
+// Lee cfg.horario (doc configuracion/ataf104) y regresa { diasHabiles, hora, minuto, horaStr } válidos.
+export function horarioAtaf104De(cfg) {
+  const h = (cfg && cfg.horario) || {};
+  let dias = Number(h.diasHabiles);
+  if (!Number.isInteger(dias) || dias < RANGO_DIAS_ATAF104.min || dias > RANGO_DIAS_ATAF104.max) dias = 3;
+  let horaStr = /^\d{2}:\d{2}$/.test(String(h.hora || "")) ? h.hora : "12:30";
+  if (horaStr < RANGO_HORA_ATAF104.min || horaStr > RANGO_HORA_ATAF104.max) horaStr = "12:30";
+  const [hora, minuto] = horaStr.split(":").map(Number);
+  return { diasHabiles: dias, hora, minuto, horaStr };
+}
+export function aplicarHorarioAtaf104(cfg) {
+  const x = horarioAtaf104De(cfg);
+  DIAS_HABILES_ENVIO_ATAF104 = x.diasHabiles;
+  HORA_ENVIO_ATAF104 = x.hora;
+  MINUTO_ENVIO_ATAF104 = x.minuto;
+  TEXTO_HORA_ENVIO_ATAF104 = textoHora12(x.hora, x.minuto);
+  return x;
+}
 // ¿Ya pasó la hora de envío? hoyStr "aaaa-mm-dd", hora/minuto locales de Nuevo Laredo.
 export function yaPasoHoraEnvioAtaf104(hoyStr, hora, minuto, fechaEnvio) {
   if (hoyStr !== fechaEnvio) return hoyStr > fechaEnvio;
   return hora * 60 + minuto >= HORA_ENVIO_ATAF104 * 60 + MINUTO_ENVIO_ATAF104;
 }
-// 2026-12-26 (pedido de Ivan): 3 días hábiles antes (antes 2). Ej.: festivo
-// vie 01/01/2027 → sale mar 29/12/2026 12:30 pm.
-export const DIAS_HABILES_ENVIO_ATAF104 = 3;
 // Firma del Gerente del área (2026-12-26): colección aparte con regla propia.
 export const COLECCION_FIRMAS = "firmasPrivadas";
 export const DOC_FIRMA_ATAF104 = "ataf104Gerente";

@@ -13,7 +13,7 @@ import {
   construirPaginaRH, construirPaginaNomina, construirHtmlReporteCompleto,
   idsIncluidosEnReporte, filtrarPendientes,
   festivosParaAtaf104, personasAtaf104, responsableAtaf104, construirPaginaAtaf104,
-  fechaEnvioAtaf104, fechaLargaConDia, HORA_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, yaPasoHoraEnvioAtaf104
+  fechaEnvioAtaf104, fechaLargaConDia, HORA_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, yaPasoHoraEnvioAtaf104, aplicarHorarioAtaf104
 } from "./reportesHtml.js";
 // 2026-11-18 (ATAF104): columna Festivo en el resumen y hoja ATAF104 en la
 // vista previa (solo quien autoriza). El correo del ATAF104 sale solo, 3 días
@@ -228,7 +228,7 @@ function construirVista(contenedor, { esAdmin, uid }) {
       actividadesPuesto = snap.exists() && Array.isArray(snap.data().lista) ? snap.data().lista : [];
       renderAvisoAtaf104();
     }, () => {});
-    onSnapshot(REF_CFG_FESTIVO(), (snap) => { cfgAtaf104 = snap.exists() ? snap.data() : {}; renderAvisoAtaf104(); }, () => {});
+    onSnapshot(REF_CFG_FESTIVO(), (snap) => { cfgAtaf104 = snap.exists() ? snap.data() : {}; aplicarHorarioAtaf104(cfgAtaf104); renderAvisoAtaf104(); }, () => {});
     onSnapshot(REF_ESTADO_FESTIVO(), (snap) => { estadoAtaf104 = snap.exists() ? snap.data() : {}; renderAvisoAtaf104(); }, () => {});
     onSnapshot(REF_FIRMA_ATAF104(), (snap) => { firmaAtaf104 = snap.exists() ? (snap.data().imagen || "") : ""; }, () => {});
   }

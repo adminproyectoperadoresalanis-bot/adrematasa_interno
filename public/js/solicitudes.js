@@ -22,7 +22,7 @@ function hoyLocalIso() {
 import { avisarNuevaSolicitud } from "./avisoNuevaSolicitud.js";
 // ATAF104 (2026-11-18): fecha límite = cuando sale el formato a nóminas.
 import {
-  fechaEnvioAtaf104, fechaLargaConDia, HORA_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, yaPasoHoraEnvioAtaf104,
+  fechaEnvioAtaf104, fechaLargaConDia, HORA_ENVIO_ATAF104, TEXTO_HORA_ENVIO_ATAF104, yaPasoHoraEnvioAtaf104, aplicarHorarioAtaf104,
   MOTIVOS_HORAS_EXTRA, textoMotivoHorasExtra, areaExcluidaHorasExtra, actividadesDePuesto
 } from "./reportesHtml.js";
 // 2026-11-20: el empleado ve si su solicitud se corrigió después de nómina.
@@ -175,6 +175,11 @@ export function iniciarVistaEmpleado(contenedor, datosUsuario, uid) {
     revisarFormulario();
     if (ultimaLista.length) renderTabla(ultimaLista);
   }, () => { /* sin catálogo: se comporta como antes, sin fechas futuras */ });
+  // Hora y días de envío del ATAF104 (2026-12-30): los define Configuración › RH.
+  onSnapshot(doc(db, "configuracion", "ataf104"), (snap) => {
+    aplicarHorarioAtaf104(snap.exists() ? snap.data() : {});
+    revisarFormulario();
+  }, () => {});
 
   // ---- Motivo en lista + "Cubrir falta de" (2026-11-20) ----
   const cajaCubre = contenedor.querySelector("#sol-cubre-caja");
@@ -234,7 +239,7 @@ export function iniciarVistaEmpleado(contenedor, datosUsuario, uid) {
     const fecha = inputFecha.value;
     const f = fecha ? festivoDe(fecha) : null;
     if (f) {
-      // Fecha límite: el ATAF104 sale 3 días hábiles antes del festivo a las 12:30 pm (2026-12-29).
+      // Fecha límite: el ATAF104 sale N días hábiles antes del festivo a la hora configurada.
       const envio = fechaEnvioAtaf104(f.fecha, festivos);
       const ahora = new Date();
       const yaSalio = yaPasoHoraEnvioAtaf104(hoyLocalIso(), ahora.getHours(), ahora.getMinutes(), envio);
