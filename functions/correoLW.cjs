@@ -2,6 +2,11 @@
 // PROYECTO: ADREMATASA INTERNO  (Codespace: adrematasa_interno)
 // RUTA:     /workspaces/adrematasa_interno/functions/correoLW.cjs
 // ##########################################################################
+// v16 (2026-12-30): "LA CAJA CORRECTA FINAL ES LA CAJA 26127" → la orden se mueve a la caja correcta.
+// v15 (2026-12-30): factura con el nombre mal escrito ("FACTIRA PARA CAJA 27054", CAMFRI).
+// v14 (2026-12-30): fecha sin mes ("ESTE LUNES 28 A LAS 6 am", JR Foods) y OC "Orden De Compra Folio".
+// v13 (2026-12-30): lista "**orden; Caja N" con UNA fecha al final ("Se entregan ESTAS 5 cajas ESTE
+// MARTES 29…") → la fecha se aplica a todas las cajas de la lista (antes solo a la última).
 // Cloud Function recibirCorreoLW (2026-12-17, v3: ancla por número de orden).
 // La llama la macro de Outlook CapturaOrdenesLW (Atención al Cliente) con el
 // correo de Lamb Weston seleccionado: asunto, cuerpo y PDFs en base64.
@@ -59,8 +64,25 @@ function fechaCita(seg, recibido) {
     else { anio = recibido.getFullYear(); if (mes < recibido.getMonth() + 1 - 2) anio++; }
   } else {
     const f = /(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(seg);
-    if (!f) return "";
-    dia = +f[1]; mes = +f[2]; anio = +f[3];
+    if (f) { dia = +f[1]; mes = +f[2]; anio = +f[3]; }
+    else {
+      // SIN MES (2026-12-30): "ESTE LUNES 28 A LAS 6 am". Se busca el día 28 más próximo (desde 7 días antes
+      // de recibido el correo) cuyo día de la semana coincida; si ninguno coincide, el más próximo.
+      const w = /\b(DOMINGO|LUNES|MARTES|MI[EÉ]RCOLES|JUEVES|VIERNES|S[AÁ]BADO)\s+(\d{1,2})\b(?!\s*(?:\/|:|DE\s+[A-Z]))/i.exec(seg);
+      if (!w) return "";
+      const DS = ["DOMINGO", "LUNES", "MARTES", "MIERCOLES", "JUEVES", "VIERNES", "SABADO"];
+      const dsem = DS.indexOf(w[1].toUpperCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")), d = +w[2];
+      if (d < 1 || d > 31) return "";
+      const desde = Date.UTC(recibido.getUTCFullYear(), recibido.getUTCMonth(), recibido.getUTCDate()) - 7 * 864e5;
+      const cands = [];
+      for (let k = 0; k < 3; k++) {
+        const x = new Date(Date.UTC(recibido.getUTCFullYear(), recibido.getUTCMonth() + k, d));
+        if (x.getUTCDate() === d && x.getTime() >= desde) cands.push(x);
+      }
+      const c = cands.find((x) => x.getUTCDay() === dsem) || cands[0];
+      if (!c) return "";
+      dia = d; mes = c.getUTCMonth() + 1; anio = c.getUTCFullYear();
+    }
   }
   if (!mes || !dia || dia > 31) return "";
   return `${dd(dia)}/${dd(mes)}/${anio}`;
@@ -127,6 +149,8 @@ function ocDePdf(texto) {
   return (/Nro\s*de\s*Nota\s*de\s*Pedido\s*(\d{4,15})/i.exec(t) || /Purchase\s*Order\s*Number\s*(\d{4,15})/i.exec(t)
     // Costco: "ORDEN DE COMPRA\n796-1117-099" (con guiones)
     // Calidad en Congelados (hoja de Numbers): "Orden de compra #   :229"
+    // Junior Foods (JR Foods): "Orden De Compra\nFolio\n3018122"
+    || /Orden\s*De\s*Compra\s*Folio\s*(\d{4,15})\b/i.exec(t)
     || /(?:Orden\s*de\s*Compra|PO\s*Number)\s*(?:No\.?|#)?\s*:?\s*(\d{3,6}(?:-\d{2,6}){1,3}|\d{3,15})\b/i.exec(t) || [])[1] || "";
 }
 
@@ -146,19 +170,28 @@ async function procesarCorreo({ asunto, cuerpo, recibidoUtc, adjuntos }) {
   const t = limpia(cuerpo);
   const cliCorreo = clienteDeAsunto(asunto, t);
   const avisos = [];
+  const RE_FACTURA_NOMBRE = /FA[CK]?T[A-Z]?RA.*?\b0*(\d{3,6})\b.*\.pdf$/i; // FACTURA, FACTIRA, FATURA…
 
   // 1) Facturas: remolque del nombre del archivo + ORDEN / VENDIDO A del PDF.
   const facturas = {};
   for (const a of adjuntos || []) {
-    const m = /FACTURA.*?\b0*(\d{3,6})\b.*\.pdf$/i.exec(a.nombre || "");
-    if (m && a.base64) facturas[m[1]] = { remolque: m[1], nombre: a.nombre, ...datosFactura(await textoPdf(a.base64)) };
+    // v15: tolera errores de dedo en el nombre ("FACTIRA PARA CAJA 27054"); y si el nombre no dice factura
+    // pero el PDF sí lo es (F A C T U R A + VENDIDO A), también cuenta, salvo los de OC / carta / cita.
+    const nom = a.nombre || "";
+    if (!a.base64 || !/\.pdf$/i.test(nom)) continue;
+    let m = RE_FACTURA_NOMBRE.exec(nom), txt = null;
+    if (!m && !/^\s*(?:O\.?\s*C\.?|ORDEN DE COMPRA|CARTA|CITA)\b/i.test(nom)) {
+      const n = /\b0*(\d{3,6})\b[^\\/]*\.pdf$/i.exec(nom);
+      if (n) { txt = await textoPdf(a.base64); if (/F\s?A\s?C\s?T\s?U\s?R\s?A/.test(txt) && /VENDIDO\s*A/i.test(txt)) m = n; }
+    }
+    if (m) facturas[m[1]] = { remolque: m[1], nombre: nom, ...datosFactura(txt != null ? txt : await textoPdf(a.base64)) };
   }
 
   // 1b) OC del cliente desde los PDF "OC CAJA ####" (respaldo si no viene la factura).
   const ocsPdf = {};
   for (const a of adjuntos || []) {
     const m = /^\s*(?:O\.?\s*C\.?|ORDEN DE COMPRA)\b.*?\b0*(\d{3,6})\b.*\.pdf$/i.exec(a.nombre || "");
-    if (!m || !a.base64 || /FACTURA/i.test(a.nombre)) continue;
+    if (!m || !a.base64 || RE_FACTURA_NOMBRE.test(a.nombre)) continue;
     const oc = ocDePdf(await textoPdf(a.base64));
     if (oc) (ocsPdf[m[1]] = ocsPdf[m[1]] || []).includes(oc) || ocsPdf[m[1]].push(oc);
   }
@@ -210,7 +243,20 @@ async function procesarCorreo({ asunto, cuerpo, recibidoUtc, adjuntos }) {
       const sig = cajasPos.find((c) => c.i > fin && c.rem !== remCuerpo && c.rem !== remolque);
       const sigOrden = otras.find((q) => q.i > fin);
       const seg = t.slice(fin, Math.min(sig ? sig.i : t.length, sigOrden ? sigOrden.i : t.length, fin + 360));
-      const fCita = fechaCita(seg, recibido), hCita = horaCita(seg);
+      let fCita = fechaCita(seg, recibido), hCita = horaCita(seg);
+      // LISTA CON FECHA COMPARTIDA (2026-12-30): "**430384; Caja 27085 / **430383; Caja 26075 / … /
+      // Se entregan ESTAS 5 cajas ESTE MARTES 29 DE DICIEMBRE a las 5:00 a.m.". Si la caja no trae su
+      // propia fecha, se brinca el resto de la lista (pares orden + caja seguidos) y toma la fecha que sigue.
+      if (!fCita) {
+        let k = fin;
+        const caja1 = /^[\s;:,*-]*Caja\s*:?\s*\d{3,6}\b/i.exec(t.slice(k));
+        if (caja1) {
+          k += caja1[0].length;
+          for (let m; (m = /^[\s;:,*-]*\d{6}(?!\d)[\s;:,*-]*Caja\s*:?\s*\d{3,6}\b/i.exec(t.slice(k)));) k += m[0].length;
+          const seg2 = t.slice(k, k + 360);
+          if (k > fin && !/^[\s;:,*-]*\d{6}(?!\d)/.test(seg2)) { fCita = fechaCita(seg2, recibido); if (fCita) hCita = horaCita(seg2); }
+        }
+      }
       const folio = /(?:folio\s+de\s+cita|cita)\s*(?:es)?\s*[:;#]?\s*(\d{3,}(?:\s*\/\s*\d{3,})*)/i.exec(seg);
       const puntos = (remCuerpo ? 2 : 0) + (fCita ? 2 : 0) + (folio ? 1 : 0);
       if (!mejor || puntos > mejor.puntos) mejor = { puntos, remolque, remCuerpo, fCita, hCita, folio: folio ? folio[1].replace(/\s+/g, "") : "", grupo: g };
@@ -258,9 +304,22 @@ async function procesarCorreo({ asunto, cuerpo, recibidoUtc, adjuntos }) {
   } else if (huerfanos.length && sinOC.length) {
     avisos.push(`PDF de OC de la caja ${huerfanos.join(", ")} sin caja en el correo; cajas sin OC: ${sinOC.map((x) => x.remolque).join(", ")} (captúrala con doble clic)`);
   }
+  // CAJA CORREGIDA (v16, 2026-12-30): respuesta "LA CAJA CORRECTA FINAL ES LA CAJA 26127" sobre el correo
+  // original (que dice 27127). Si el correo trae una sola caja, la fila se guarda con la caja correcta
+  // (cajaAnterior = la del correo/PDF) y abajo se borra la fila vieja de la misma orden.
+  let cambioCaja = null;
+  const mc = /CAJA\s+CORRECTA(?:\s+(?:FINAL|ES|SERA|SERÁ))*\s*(?:ES\s+)?(?:LA\s+)?(?:CAJA\s+)?:?\s*0*(\d{3,6})\b/i.exec(t);
+  if (mc) {
+    const nueva = mc[1], rems = [...new Set(filas.map((x) => x.remolque))];
+    if (rems.length === 1 && rems[0] !== nueva) {
+      cambioCaja = { de: rems[0], a: nueva };
+      filas.forEach((x) => { x.cajaAnterior = x.remolque; x.idAnterior = x.id; x.remolque = nueva; x.id = nueva + x.id.slice(x.id.indexOf("_")); });
+    } else if (!rems.length) cambioCaja = { de: "", a: nueva, ordenes: [...limpia(asunto).matchAll(/\b(\d{6})\b/g)].map((m) => m[1]) };
+    else if (rems.length > 1) avisos.push(`El correo dice que la caja correcta es la ${nueva}, pero trae varias cajas (${rems.join(", ")}): corrígela con doble clic`);
+  }
   // Facturas cuya orden no está en el cuerpo ("ASAP mando factura caja 22038"): se pegan a la orden ya guardada.
   const facturasSueltas = Object.values(facturas).filter((f) => !usadas.has(f.remolque));
-  return { filas, facturasSueltas, avisos, ocsPdf };
+  return { filas, facturasSueltas, avisos, ocsPdf, cambioCaja };
 }
 
 exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", timeoutSeconds: 120 }, async (req, res) => {
@@ -276,7 +335,19 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
     const b = req.body || {};
     if (b.prueba) { res.json({ ok: true, prueba: true, usuario }); return; }
 
-    const { filas, facturasSueltas, avisos, ocsPdf } = await procesarCorreo(b);
+    const { filas, facturasSueltas, avisos, ocsPdf, cambioCaja } = await procesarCorreo(b);
+    const movidas = [];
+    // Corrección de caja que llega sola (sin el correo original citado): se mueve la orden del asunto ya guardada.
+    if (cambioCaja && !cambioCaja.de) {
+      for (const o of cambioCaja.ordenes || []) {
+        const q = await db.collection("ordenes_lw").where("orden", "==", o).get();
+        const docs = q.docs.map((d) => ({ ref: d.ref, id: d.id || String(d.ref).split("/").pop(), x: d.data() })).filter((d) => d.x.remolque !== cambioCaja.a);
+        if (docs.length !== 1) { if (docs.length) avisos.push(`Caja correcta ${cambioCaja.a}: la orden ${o} tiene varias citas guardadas (corrígela con doble clic)`); continue; }
+        const d = docs[0], idNuevo = cambioCaja.a + d.id.slice(d.id.indexOf("_"));
+        filas.push({ ...d.x, remolque: cambioCaja.a, cajaAnterior: d.x.remolque, idAnterior: d.id, id: idNuevo, movida: true });
+      }
+      if (!filas.length) avisos.push(`El correo dice que la caja correcta es la ${cambioCaja.a}, pero no encontré la orden guardada (corre primero el correo original)`);
+    }
     const lote = db.batch(), sinFecha = [], facturasPegadas = [];
     for (const f of facturasSueltas) {
       if (!f.orden && !f.vendidoA) continue;
@@ -297,22 +368,45 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
     const heredadas = [];
     for (const f of filas) {
       if (!f.id) { sinFecha.push(f.remolque); continue; }
+      // El original corrido DESPUÉS de la corrección de caja: va a la caja correcta, no revive la vieja.
+      if (!f.cajaAnterior) {
+        const q = await db.collection("ordenes_lw").where("cajaAnterior", "==", f.remolque).get();
+        const ords = String(f.orden || "").split("/"), suf = f.id.slice(f.id.indexOf("_"));
+        const d = q.docs.map((x) => ({ id: x.id || String(x.ref).split("/").pop(), x: x.data() }))
+          .find(({ id, x }) => id.endsWith(suf) && String(x.orden || "").split("/").some((o) => ords.includes(o)));
+        if (d) { f.cajaAnterior = f.remolque; f.remolque = d.x.remolque; f.id = d.id; movidas.push(`${f.cajaAnterior} → ${f.remolque} (ya estaba corregida; orden LW ${f.orden}, cita ${f.cita})`); }
+      }
       // REAGENDA (2026-12-21): "MISMA OC Y FACTURA, SOLO ENVÍO CARTA FINAL DE LOTES" → la cita nueva no trae
       // los PDF. Se heredan la OC del cliente y la factura de otra cita de la misma caja con la misma orden LW.
       if (!f.pdfLeido || !f.ocCliente) {
         const ords = String(f.orden || "").split("/");
         const q = await db.collection("ordenes_lw").where("remolque", "==", f.remolque).get();
-        const prev = q.docs.map((d) => ({ id: d.id || String(d.ref).split("/").pop(), x: d.data() }))
+        const qa = f.cajaAnterior ? (await db.collection("ordenes_lw").where("remolque", "==", f.cajaAnterior).get()).docs : [];
+        const prev = [...q.docs, ...qa].map((d) => ({ id: d.id || String(d.ref).split("/").pop(), x: d.data() }))
           .filter(({ x }) => String(x.orden || "").split("/").some((o) => ords.includes(o)) && ((!f.ocCliente && x.ocCliente) || (!f.pdfLeido && x.pdfLeido)))
-          .sort((a, b) => (b.id === f.id) - (a.id === f.id) || (b.x.capturadoMs || 0) - (a.x.capturadoMs || 0))[0]; // primero la misma cita ya guardada
+          .sort((a, b) => (b.id === f.id || b.id === f.idAnterior) - (a.id === f.id || a.id === f.idAnterior) || (b.x.capturadoMs || 0) - (a.x.capturadoMs || 0))[0]; // primero la misma cita ya guardada
         if (prev) {
           const x = prev.x; let tomo = false;
           if (!f.ocCliente && x.ocCliente) { f.ocCliente = x.ocCliente; tomo = true; }
           if (!f.pdfLeido && x.pdfLeido) { Object.assign(f, { clienteFactura: x.clienteFactura || "", factura: x.factura || "", ordenFactura: x.ordenFactura || "", pdfLeido: true, ordenEnFactura: !!x.ordenEnFactura }); tomo = true; }
-          if (tomo && prev.id !== f.id) { f.heredadoDe = prev.id; heredadas.push(`${f.remolque}: OC y factura de la cita anterior (${x.cita || prev.id})`); }
+          if (tomo && prev.id !== f.id && prev.id !== f.idAnterior) { f.heredadoDe = prev.id; heredadas.push(`${f.remolque}: OC y factura de la cita anterior (${x.cita || prev.id})`); }
         }
       }
-      const { id, ...datos } = f;
+      const { id, idAnterior, movida, ...datos } = f;
+      // Caja corregida: la fila vieja (misma orden, caja del correo original) se borra.
+      if (idAnterior && idAnterior !== id) {
+        const viejo = await db.doc(`ordenes_lw/${idAnterior}`).get();
+        if (viejo.exists && String(viejo.data().orden || "").split("/").some((o) => String(f.orden || "").split("/").includes(o))) {
+          const vx = viejo.data();
+          if (!f.pdfLeido && vx.pdfLeido) {
+            const fac = { clienteFactura: vx.clienteFactura || "", factura: vx.factura || "", ordenFactura: vx.ordenFactura || "", pdfLeido: true, ordenEnFactura: !!vx.ordenEnFactura };
+            Object.assign(f, fac); Object.assign(datos, fac);
+          }
+          if (!f.ocCliente && vx.ocCliente) f.ocCliente = datos.ocCliente = vx.ocCliente;
+          lote.delete(db.collection("ordenes_lw").doc(idAnterior));
+        }
+        movidas.push(`${f.cajaAnterior} → ${f.remolque} (orden LW ${f.orden}, cita ${f.cita})`);
+      }
       // Si este correo no trae la factura, no se borra la que ya se había leído antes.
       if (!f.pdfLeido) ["clienteFactura", "factura", "ordenFactura", "pdfLeido", "ordenEnFactura"].forEach((k) => delete datos[k]);
       if (!f.ocCliente) delete datos.ocCliente; // tampoco se borra la OC del cliente ya leída
@@ -326,6 +420,7 @@ exports.recibirCorreoLW = onRequest({ region: "us-central1", memory: "512MiB", t
     // Texto listo para el MsgBox de la macro (sin comillas; renglones con \n).
     const resumen = guardadas.map((f) => `${f.remolque} | OC ${f.ocCliente || "sin PDF"}${f.ocDeCaja ? ` (del PDF de la caja ${f.ocDeCaja})` : ""} (orden LW ${f.orden}) | cita ${f.cita}${f.folioCita ? " | folio " + f.folioCita : ""} | ${f.clienteFactura || f.clienteCorreo || "sin cliente"}`
       + (!f.pdfLeido ? " (sin factura PDF)" : !f.ordenEnFactura ? ` (OJO: la factura dice orden ${f.ordenFactura || "?"})` : "")).join("\n")
+      + (movidas.length ? `\nCaja corregida por LW: ${movidas.join("; ")}` : "")
       + (heredadas.length ? `\nReagenda, se tomó de la cita anterior: ${heredadas.join("; ")}` : "")
       + (sinFecha.length ? `\nSin fecha de entrega (no se guardaron): ${sinFecha.join(", ")}` : "")
       + (facturasPegadas.length ? `${guardadas.length ? "\n" : ""}Factura agregada a la orden ya capturada:\n${facturasPegadas.join("\n")}` : "")

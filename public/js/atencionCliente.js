@@ -75,6 +75,11 @@
 //      VIAJE / KMS / LIQUIDACIÓN (2026-12-23): la tabla de viajes de Adrematasa se pega
 //      en el mismo cuadro (sin encabezados; se reconoce por su forma). Se guarda en
 //      atencion_cliente/demorasLiq (mapa por número de viaje), solo cajas que están en Demoras.
+//      SIN VIAJE / KMS / LIQUIDACIÓN (2026-12-30, Ivan): se quitan esas 3 columnas de la tabla, el registro y
+//      el Excel (23 col). La tabla de Viajes se sigue aceptando en el pegado, pero ya no se muestra.
+//      SELECCIÓN + FACTURA EN LOTE (2026-12-30): casilla por renglón (independiente de Revisado) y en el
+//      encabezado para las cajas visibles; la barra aplica un No. factura a todas las seleccionadas en una
+//      sola escritura a demorasCaptura. La selección no se guarda (solo en pantalla).
 //      DESPACHO · ASIGNADAS (2026-12-26): en el calendario, en el indicador de Mañana y en
 //      la tabla, cuántas citas ya tienen unidad u operador (columnas unidad / Operador).
 //      SALIDA ANTICIPADA: si la caja llegó al cliente más de N h (tolerancia,
@@ -461,6 +466,7 @@ function inyectarEstilos() {
 .ac-formula{background:#faf7f3;border-radius:8px;padding:8px 12px;color:#5c5047;font-size:.78rem;margin-bottom:10px}
 .ac-in{width:100px;border:1px solid var(--b);border-radius:6px;padding:4px 6px;font:inherit;font-size:.78rem}.ac-in.obs{width:170px}
 .ac-sel{border:1px solid var(--b);border-radius:6px;padding:3px 4px;font:inherit;font-size:.74rem;background:#e3f2e8;color:var(--ok);font-weight:600}.ac-sel.re{background:#fdf0dc;color:var(--wa)}
+.ac-chk{width:16px;height:16px;accent-color:#c0652a;cursor:pointer;margin:0}.ac-selc{text-align:center;width:30px}table.ac-dem tr.sel td{background:#fbeee2!important}.ac-selbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:6px 0 8px;padding:10px 14px;border:2px solid #c0652a;border-radius:10px;background:#fff7f0;position:sticky;left:0}.ac-selbar label{display:flex;align-items:center;gap:6px;font-size:13px}.ac-selbar .ac-in{width:150px}.ac-selbar .ac-msg{font-size:12px;color:#c0652a;font-weight:600}
 .ac-sw{position:relative;display:inline-block;width:32px;height:18px;border:0;border-radius:9px;background:#d6cdc2;cursor:pointer;padding:0;vertical-align:middle}.ac-sw i{position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .15s}.ac-sw.on{background:var(--ok)}.ac-sw.on i{left:16px}
 .ac-dem tr.grp th{border-bottom:0;padding:4px 6px 2px;font-size:.66rem;text-transform:uppercase;letter-spacing:.04em}
 .ac-dem tr.grp th.pat{color:var(--c);border-bottom:3px solid var(--oro)}.ac-dem tr.grp th.dst{color:#1f5f99;border-bottom:3px solid #9fc3e6}
@@ -522,7 +528,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     tab: "resumen", textos: {}, meta: {}, mapaClientes: {}, paradas: {},
     despacho: [], transito: [], cliente: [],
     filtroDesp: null, clienteDesp: null, clienteTr: "", clienteRes: null,
-    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", etapaDem: "todas", mesDem: "", filaMarcada: "", viajes: {}, liq: {}, ordenes: {}, ignoradosDem: 0, antesDem: 0, ordenDem: { col: "", dir: 1 }, fullDem: false, analisisDem: false
+    demoras: [], captura: {}, paramDem: { ...PARAM_DEMORAS }, filtroDem: "todas", etapaDem: "todas", mesDem: "", filaMarcada: "", selDem: new Set(), viajes: {}, liq: {}, ordenes: {}, ignoradosDem: 0, antesDem: 0, ordenDem: { col: "", dir: 1 }, fullDem: false, analisisDem: false
   };
   contenedor.innerHTML = `<div class="ac"><h2>Atención al Cliente</h2>
     <div class="ac-tabs">
@@ -719,7 +725,29 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       await setDoc(doc(db, COL, "demorasParametros"), { mapa: est.paramDem, importadoMs: Date.now(), importadoPor: { uid, nombre: yo.nombre || "" } });
     } catch (e) { alertaSuave("No se pudieron guardar los parámetros: " + e.message); }
   }
-  const COLS_DEM = [["factura", "No. factura"], ["revisado", "Revisado"], ["talon", "Talón"], ["remolque", "Remolque"], ["unidad", "Unidad"], ["viaje", "Viaje"], ["kms", "Kms viaje", 1], ["liq", "No. liquidación"], ["destino", "Destino"], ["orden", "OC"], ["clienteDest", "Cliente"], ["etapa", "Etapa"],
+  // Factura en lote (2026-12-30): una sola escritura con todas las cajas seleccionadas.
+  async function guardarFacturaVarias(claves, factura) {
+    const mapa = {};
+    claves.forEach((cl) => { mapa[cl] = { ...(est.captura[cl] || {}), factura }; });
+    try {
+      await setDoc(doc(db, COL, "demorasCaptura"), { mapa, importadoMs: Date.now(), importadoPor: { uid, nombre: yo.nombre || "" } }, { merge: true });
+      Object.assign(est.captura, mapa); return true;
+    } catch (e) { alertaSuave("No se pudo guardar la factura: " + e.message); return false; }
+  }
+  // Solo cuentan las seleccionadas que se ven con los filtros actuales.
+  function barraSeleccion(ver) {
+    const sel = ver.filter((x) => est.selDem.has(x.r.clave)), n = sel.length;
+    if (!n) return "";
+    const conOtra = sel.filter((x) => String(x.k.factura || "").trim()).length, s = n === 1 ? "" : "s";
+    return `<div class="ac-selbar"><b>☑ ${n} caja${s} seleccionada${s}</b>
+      <label>No. factura <input class="ac-in" data-sel-fact placeholder="Escribir…" value="${esc(est.selFact || "")}"></label>
+      <button class="ac-btn xls" data-sel-aplicar>Aplicar a ${n}</button>
+      <button class="ac-btn" data-sel-borrar title="Deja vacío el No. factura de las seleccionadas">Quitar factura</button>
+      <button class="ac-btn" data-sel-limpiar>✕ Deseleccionar</button>
+      <span class="ac-sub">Total seleccionado ${pesos(sel.reduce((a, x) => a + x.c.totalGen, 0))}${conOtra ? ` · ⚠ ${conOtra} ya tiene${conOtra === 1 ? "" : "n"} factura: se reemplaza` : ""}</span>
+      <span class="ac-msg" data-sel-msg></span></div>`;
+  }
+  const COLS_DEM = [["sel", ""], ["factura", "No. factura"], ["revisado", "Revisado"], ["talon", "Talón"], ["remolque", "Remolque"], ["unidad", "Unidad"], ["destino", "Destino"], ["orden", "OC"], ["clienteDest", "Cliente"], ["etapa", "Etapa"],
     ["cita", "Cita"], ["entrada", "Entrada"], ["salida", "Salida"], ["horas", "Horas patio", 1], ["ex", "Horas a facturar", 1], ["demoras", "Demoras", 1], ["diesel", "Diésel", 1], ["total", "Total patio", 1],
     ["transito", "Tránsito", 1, "d"], ["arribo", "Arribo", 0, "d"], ["puntualidad", "Puntualidad", 0, "d"], ["encliente", "En cliente", 1, "d"], ["exC", "Horas a cobrar", 1, "d"], ["estadia", "Estadía", 1, "d"],
     ["totalGen", "Total", 1], ["estatus", "Estatus"], ["obs", "Observaciones"]];
@@ -743,9 +771,6 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       case "revisado": return k.revisado ? 1 : 0;
       case "remolque": return num(r.remolque) ?? r.remolque;
       case "unidad": return num(r.unidad) ?? (r.unidad ? r.unidad : -1);
-      case "viaje": return x.vj ? (num(x.vj.viaje) ?? 0) : -1;
-      case "kms": return x.vj ? (num(x.vj.kms) ?? 0) : -1;
-      case "liq": return x.vj && x.vj.liq ? (num(x.vj.liq) ?? 0) : -1;
       case "destino": return norm(r.destino);
       case "orden": return String(x.ov.orden || "");
       case "clienteDest": return norm(x.ov.cliente);
@@ -889,7 +914,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       <div class="ac-par-sep"></div>
       <div><label>Salida anticipada: tolerancia (h)</label><input type="number" min="0" step="1" data-par="tolAnticipada" value="${p.tolAnticipada}"></div></div>`;
     const nTerm = Object.keys(est.viajes).length, mt = est.meta.demorasTerm;
-    const cajas = cajaPegado("demoras").replace("Último pegado:", "Pendientes: último pegado").replace("y pégala aquí.", `y pégala aquí. Pendientes reemplaza a los pendientes; Terminados se va acumulando. Solo cuentan citas del <b>${CORTE_CITA_TXT}</b> en adelante. Aquí mismo se pega la tabla de <b>Viajes</b> (sin encabezados) para traer viaje, kms y liquidación${Object.keys(est.liq || {}).length ? ` · ${Object.keys(est.liq).length} viajes guardados` : ""}.`)
+    const cajas = cajaPegado("demoras").replace("Último pegado:", "Pendientes: último pegado").replace("y pégala aquí.", `y pégala aquí. Pendientes reemplaza a los pendientes; Terminados se va acumulando. Solo cuentan citas del <b>${CORTE_CITA_TXT}</b> en adelante..`)
       .replace(/(<textarea)/, `<span class="ac-sub" style="display:block;margin-top:2px">Terminados guardados: ${nTerm}${mt && mt.importadoMs ? ` · último pegado ${fmtFH(mt.importadoMs)}${mt.importadoPor && mt.importadoPor.nombre ? " por " + esc(mt.importadoPor.nombre) : ""}` : ""}</span>$1`);
     if (!xs.length) return cajas + par;
     const meses = [...new Set(xs.map((r) => mesDe(r.cita || r.entrada)).filter(Boolean))].sort().reverse();
@@ -937,18 +962,17 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         <button class="ac-btn ac-full-btn" data-full>${est.fullDem ? "✕ Cerrar pantalla completa" : "⤢ Pantalla completa"}</button></div>
         <span class="ac-sub">El Excel descarga solo las revisadas sin factura (renglones en verde).</span></div></div>
       ${est.analisisDem ? vistaAnalisis(enGrupo) : est.clienteDem ? `<div class="ac-filtro"><span class="ac-sub">Cliente: <b>${esc(est.clienteDem)}</b></span> <span class="ac-chip" data-ana-quitar>✕ quitar</span></div>` : ""}
+      ${barraSeleccion(ver)}
       <div class="ac-scroll"><table class="ac-dem">
-        <thead><tr class="grp"><th colspan="12"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
-        <tr>${COLS_DEM.map(([id, t, n, cl]) => `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr></thead>
-        <tbody>${ver.map(({ r, c, k, d, ord, ov, vj }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
+        <thead><tr class="grp"><th colspan="10"></th><th colspan="8" class="pat">Patio · se cobra</th><th colspan="6" class="dst">Destino · se cobra estadía</th><th colspan="3"></th></tr>
+        <tr>${COLS_DEM.map(([id, t, n, cl]) => id === "sel" ? `<th class="ac-selc">${(() => { const m = ver.filter((x) => est.selDem.has(x.r.clave)).length; return `<input type="checkbox" class="ac-chk" data-sel-todos title="Seleccionar las ${ver.length} cajas visibles" ${ver.length && m === ver.length ? "checked" : ""} data-parcial="${m && m < ver.length ? 1 : ""}">`; })()}</th>` : `<th class="ord ${n ? "n" : ""} ${cl || ""} ${est.ordenDem.col === id ? "on" : ""}" data-ord="${id}">${t}<span class="fl">${est.ordenDem.col === id ? (est.ordenDem.dir > 0 ? "▲" : "▼") : ""}</span></th>`).join("")}</tr></thead>
+        <tbody>${ver.map(({ r, c, k, d, ord, ov }) => `<tr class="${paraExcel(r) ? "xl" : ""} ${est.selDem.has(r.clave) ? "sel" : ""} ${est.filaMarcada === r.clave ? "marca" : ""}" data-clave="${esc(r.clave)}">
+          <td class="ac-selc"><input type="checkbox" class="ac-chk" data-sel ${est.selDem.has(r.clave) ? "checked" : ""} aria-label="Seleccionar caja ${esc(r.remolque)}"></td>
           <td><input class="ac-in" data-cap="factura" value="${esc(k.factura)}" placeholder="Capturar…"></td>
           <td><button class="ac-sw ${k.revisado ? "on" : ""}" data-sw aria-label="Revisado"><i></i></button></td>
           <td>${r.talon ? esc(r.talon) : '<span class="ac-sub">—</span>'}</td>
           <td><b>${esc(r.remolque)}</b>${r.cliente && !/lamb/i.test(r.cliente) ? `<span class="des">${esc(r.cliente)}</span>` : ""}</td>
           <td>${esc(r.unidad)}</td>
-          <td>${vj ? `<b>${esc(vj.viaje)}</b>${vj.estado === "rev" ? `<span class="des ac-ant" title="Otra unidad o fechas lejanas: revisar">por revisar · unidad ${esc(vj.unidad || "—")}</span>` : ""}` : '<span class="ac-sub">—</span>'}</td>
-          <td class="n">${vj && vj.kms !== "" ? esc(vj.kms) : "—"}</td>
-          <td>${vj ? (vj.liq ? esc(vj.liq) : '<span class="ac-sub" title="El viaje aún no tiene liquidación">Sin liquidar</span>') : "—"}</td>
           <td class="dst">${esc(r.destino || "—")}</td>
           <td>${ov.ordenCorr ? `<b>${esc(ov.orden || "—")}</b> <span class="ac-corr" title="OC corregida${ocOrden(ord && ord.o) ? " · PDF: " + esc(ocOrden(ord.o)) : ""}">✎</span>${ord ? `<span class="des">orden LW ${esc(ord.o.orden || "—")}</span>` : ""}` : ord ? `${ov.orden ? `<b>${esc(ov.orden)}</b>` : '<span class="ac-sub" style="color:var(--wa)" title="El correo no traía la factura ni el PDF de la OC. Se puede capturar con doble clic.">Falta OC</span>'}<span class="des" title="Orden interna de LW (la que escriben como O.C en el correo)">orden LW ${esc(ord.o.orden || "—")}</span>${ord.estado === "rev" ? `<span class="des ac-ant" title="La cita del correo no es la misma que la de Adrematasa (¿se reagendó?)">por revisar · cita correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ord.estado === "sincita" ? `<span class="des" title="Adrematasa todavía no trae cita; se tomó la del correo">cita del correo ${esc(corta(ord.o.cita || ord.o.fechaCita))}</span>` : ""}` : '<span class="ac-sub">Sin correo</span>'}</td>
           <td class="dst">${ov.cliente ? esc(ov.cliente) : '<span class="ac-sub">—</span>'}${ov.clienteCorr ? ` <span class="ac-corr" title="Cliente corregido${ord && clienteOrden(ord.o) ? " · correo/factura: " + esc(clienteOrden(ord.o)) : ""}">✎</span>` : ""}</td>
@@ -968,7 +992,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           <td class="n"><b>${c.totalGen ? pesos(c.totalGen) : "—"}</b></td>
           <td><select class="ac-sel ${k.estatus === ESTATUS_DEMORA[1] ? "re" : ""}" data-cap="estatus">${ESTATUS_DEMORA.map((e) => `<option ${e === k.estatus ? "selected" : ""}>${e}</option>`).join("")}</select></td>
           <td><input class="ac-in obs" data-cap="obs" value="${esc(k.obs)}" placeholder="Escribir…"></td></tr>`).join("")}
-        <tr><td colspan="19"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr></tbody>
+        <tr><td colspan="17"><b>Total (${ver.length})</b></td><td class="n"><b>${pesos(tot(ver, "total"))}</b></td><td colspan="5" class="d"></td><td class="n d"><b>${pesos(tot(ver, "estadia"))}</b></td><td class="n"><b>${pesos(tot(ver))}</b></td><td colspan="2"></td></tr></tbody>
       </table></div></div>`;
   }
   function cargarExcelJS() {
@@ -1044,9 +1068,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       const wb = new ExcelJS.Workbook(); wb.creator = "ADREMATASA Interno"; wb.calcProperties.fullCalcOnLoad = true;
       const ws = wb.addWorksheet("Demoras LW", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
         pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 1 } });
-      const enc = ["No. factura", "Remolque", "Línea", "OC", "Cliente", "Destino", "Unidad", "Viaje", "Kms viaje", "No. liquidación", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total patio", "Horas en cliente", "Días estadía", "Estadía destino", "Total", "Estatus", "Observaciones"];
-      const NC = enc.length; // 26
-      ws.columns = [13, 10, 10, 11, 30, 26, 8, 10, 8, 12, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 10, 9, 14, 15, 19, 30].map((w) => ({ width: w }));
+      const enc = ["No. factura", "Remolque", "Línea", "OC", "Cliente", "Destino", "Unidad", "Fecha cita", "Entrada", "Salida", "Horas patio", "Horas a facturar", "Días demora", "Demoras", "Litros diésel", "Diésel", "Total patio", "Horas en cliente", "Días estadía", "Estadía destino", "Total", "Estatus", "Observaciones"];
+      const NC = enc.length; // 23
+      ws.columns = [13, 10, 10, 11, 30, 26, 8, 11, 17, 17, 10, 11, 9, 13, 12, 12, 14, 10, 9, 14, 15, 19, 30].map((w) => ({ width: w }));
       const h = new Date();
       ws.mergeCells("A1:I1"); ws.getCell("A1").value = "Demoras Lamb Weston";
       ws.getCell("A1").font = { size: 16, bold: true, color: { argb: CAFE } };
@@ -1056,7 +1080,7 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       ws.getRow(1).height = 26; ws.getRow(3).height = 6;
       try {
         const logo = wb.addImage({ base64: LOGO_ALANIS.datos, extension: "jpeg" });
-        ws.addImage(logo, { tl: { col: 23.2, row: 0.1 }, ext: { width: 150, height: 44 } });
+        ws.addImage(logo, { tl: { col: 20.2, row: 0.1 }, ext: { width: 150, height: 44 } });
       } catch (e) { console.warn("Excel: sin logo", e); }
       const hr = ws.getRow(4); hr.values = enc; hr.height = 30;
       hr.eachCell((c) => {
@@ -1065,32 +1089,32 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         c.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
         c.border = { bottom: { style: "medium", color: { argb: ORO } } };
       });
-      const CENTRO = [1, 2, 3, 4, 7, 8, 9, 10, 11, 14, 15, 16, 21, 22], DER = [17, 18, 19, 20, 23, 24], PESOS = [17, 19, 20, 23, 24];
-      filas.forEach(({ r, c, k, d, ord, ov, vj }, i) => {
+      const CENTRO = [1, 2, 3, 4, 7, 8, 11, 12, 13, 18, 19], DER = [14, 15, 16, 17, 20, 21], PESOS = [14, 16, 17, 20, 21];
+      filas.forEach(({ r, c, k, d, ord, ov }, i) => {
         const fila = ws.getRow(5 + i);
-        fila.values = [k.factura || "", r.remolque, r.linea || "", ov.orden ? (/^\d+$/.test(ov.orden) ? num(ov.orden) : ov.orden) : "", ov.cliente, r.destino, r.unidad, vj ? (num(vj.viaje) ?? vj.viaje) : "", vj && vj.kms !== "" ? (num(vj.kms) ?? vj.kms) : "", vj && vj.liq ? (num(vj.liq) ?? vj.liq) : "", fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
+        fila.values = [k.factura || "", r.remolque, r.linea || "", ov.orden ? (/^\d+$/.test(ov.orden) ? num(ov.orden) : ov.orden) : "", ov.cliente, r.destino, r.unidad, fechaExcel(r.cita) || r.cita, fechaExcel(r.entrada) || r.entrada,
           r.salida ? (fechaExcel(r.salida) || r.salida) : "En patio", c.horasCalc, c.ex, +c.dias.toFixed(2), +c.demoras.toFixed(2), +c.litros.toFixed(2), +c.diesel.toFixed(2), +c.total.toFixed(2),
           d.enCliente ?? "", +c.diasC.toFixed(2), +c.estadia.toFixed(2), +c.totalGen.toFixed(2), k.estatus, k.obs || ""];
         fila.height = 20;
         for (let col = 1; col <= NC; col++) {
           const cel = fila.getCell(col);
           cel.font = { size: 10, color: { argb: CAFE } };
-          cel.alignment = { vertical: "middle", horizontal: CENTRO.includes(col) ? "center" : DER.includes(col) ? "right" : "left", indent: col >= 25 ? 1 : 0 };
+          cel.alignment = { vertical: "middle", horizontal: CENTRO.includes(col) ? "center" : DER.includes(col) ? "right" : "left", indent: col >= 22 ? 1 : 0 };
           if (i % 2 === 1) cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: CREMA } };
           cel.border = { bottom: { style: "thin", color: { argb: LIN } } };
           if (PESOS.includes(col)) cel.numFmt = '"$"#,##0.00';
-          if (col === 18) cel.numFmt = '#,##0.0 "L"';
-          if (col === 16 || col === 22) cel.numFmt = "0.00";
-          if (col === 12 || col === 13) cel.numFmt = "dd/mm/yyyy hh:mm";
-          if (col === 11) cel.numFmt = /\d:\d/.test(r.cita || "") ? "dd/mm/yyyy hh:mm" : "dd/mm/yyyy";
-          if (col === 13 && !r.salida) cel.font = { size: 10, italic: true, color: { argb: GRIS } };
-          if (col === 24) cel.font = { size: 10, bold: true, color: { argb: CAFE } };
-          if (col === 25 && k.estatus === ESTATUS_DEMORA[1]) cel.font = { size: 10, bold: true, color: { argb: "FFB26A00" } };
+          if (col === 15) cel.numFmt = '#,##0.0 "L"';
+          if (col === 13 || col === 19) cel.numFmt = "0.00";
+          if (col === 9 || col === 10) cel.numFmt = "dd/mm/yyyy hh:mm";
+          if (col === 8) cel.numFmt = /\d:\d/.test(r.cita || "") ? "dd/mm/yyyy hh:mm" : "dd/mm/yyyy";
+          if (col === 10 && !r.salida) cel.font = { size: 10, italic: true, color: { argb: GRIS } };
+          if (col === 21) cel.font = { size: 10, bold: true, color: { argb: CAFE } };
+          if (col === 22 && k.estatus === ESTATUS_DEMORA[1]) cel.font = { size: 10, bold: true, color: { argb: "FFB26A00" } };
         }
       });
       const ini = 5, fin = 4 + filas.length, tr = ws.getRow(fin + 1), L = (n) => String.fromCharCode(64 + n);
       tr.getCell(1).value = "TOTAL"; tr.height = 22;
-      const SUMAS = { 15: "ex", 16: "dias", 17: "demoras", 18: "litros", 19: "diesel", 20: "total", 22: "diasC", 23: "estadia", 24: "totalGen" };
+      const SUMAS = { 12: "ex", 13: "dias", 14: "demoras", 15: "litros", 16: "diesel", 17: "total", 19: "diasC", 20: "estadia", 21: "totalGen" };
       Object.entries(SUMAS).forEach(([cs, key]) => {
         const col = +cs, v = filas.reduce((s2, x) => s2 + x.c[key], 0);
         tr.getCell(col).value = { formula: `SUM(${L(col)}${ini}:${L(col)}${fin})`, result: +v.toFixed(2) };
@@ -1100,9 +1124,9 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
         cel.font = { bold: true, size: 10.5, color: { argb: CAFE } };
         cel.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TOT } };
         cel.border = { top: { style: "medium", color: { argb: CAFE } } };
-        cel.alignment = { vertical: "middle", horizontal: DER.includes(col) ? "right" : col >= 15 ? "center" : "left" };
+        cel.alignment = { vertical: "middle", horizontal: DER.includes(col) ? "right" : col >= 12 ? "center" : "left" };
         if (PESOS.includes(col)) cel.numFmt = '"$"#,##0.00';
-        if (col === 18) cel.numFmt = '#,##0.0 "L"';
+        if (col === 15) cel.numFmt = '#,##0.0 "L"';
       }
       ws.autoFilter = { from: "A4", to: `${L(NC)}${fin}` };
       hojaResumen(wb, filas, { CAFE, CREMA, ORO, LIN, GRIS, TOT }, h);
@@ -1114,6 +1138,37 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
     finally { boton.textContent = t; boton.disabled = false; }
   }
   function conectarDemoras() {
+    const st = cuerpo.querySelector("[data-sel-todos]");
+    if (st) {
+      st.indeterminate = !!st.dataset.parcial;
+      st.addEventListener("change", () => {
+        cuerpo.querySelectorAll("table.ac-dem tr[data-clave]").forEach((tr) => st.checked ? est.selDem.add(tr.dataset.clave) : est.selDem.delete(tr.dataset.clave));
+        setTimeout(pintar, 0);
+      });
+    }
+    const visiblesSel = () => [...cuerpo.querySelectorAll("table.ac-dem tr[data-clave]")].map((tr) => tr.dataset.clave).filter((cl) => est.selDem.has(cl));
+    const fi = cuerpo.querySelector("[data-sel-fact]");
+    if (fi) {
+      fi.addEventListener("input", () => { est.selFact = fi.value; });
+      fi.addEventListener("keydown", (ev) => { if (ev.key === "Enter") cuerpo.querySelector("[data-sel-aplicar]").click(); });
+    }
+    const msgSel = (t) => { const m = cuerpo.querySelector("[data-sel-msg]"); if (m) m.textContent = t; };
+    const aplicarLote = async (bt, factura) => {
+      const cls = visiblesSel(); if (!cls.length) return;
+      bt.disabled = true; msgSel("Guardando…");
+      if (await guardarFacturaVarias(cls, factura)) { est.selDem.clear(); est.selFact = ""; setTimeout(pintar, 0); }
+      else { bt.disabled = false; msgSel(""); }
+    };
+    const ap = cuerpo.querySelector("[data-sel-aplicar]");
+    if (ap) ap.addEventListener("click", () => {
+      const f = (fi ? fi.value : "").trim();
+      if (!f) { msgSel("Escribe el No. factura"); if (fi) fi.focus(); return; }
+      aplicarLote(ap, f);
+    });
+    const qb = cuerpo.querySelector("[data-sel-borrar]");
+    if (qb) qb.addEventListener("click", () => aplicarLote(qb, ""));
+    const lb = cuerpo.querySelector("[data-sel-limpiar]");
+    if (lb) lb.addEventListener("click", () => { est.selDem.clear(); setTimeout(pintar, 0); });
     cuerpo.querySelectorAll("[data-fdem]").forEach((el) => el.addEventListener("click", () => { est.filtroDem = el.dataset.fdem; pintar(); }));
     const ms = cuerpo.querySelector("[data-mes-dem]"); if (ms) ms.addEventListener("change", () => { est.mesDem = ms.value; pintar(); });
     cuerpo.querySelectorAll("[data-edem]").forEach((el) => el.addEventListener("click", () => { est.etapaDem = el.dataset.edem; pintar(); }));
@@ -1147,6 +1202,8 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
       tr.querySelectorAll("[data-cap]").forEach((el) => el.addEventListener("change", () => {
         guardarCaptura(clave, { [el.dataset.cap]: el.value.trim() }).then(() => { if (el.dataset.cap !== "obs") pintar(); });
       }));
+      const sc = tr.querySelector("[data-sel]");
+      if (sc) sc.addEventListener("change", () => { sc.checked ? est.selDem.add(clave) : est.selDem.delete(clave); setTimeout(pintar, 0); });
       const sw = tr.querySelector("[data-sw]");
       if (sw) sw.addEventListener("click", () => { const r = est.demoras.find((x) => x.clave === clave); guardarCaptura(clave, { revisado: !capDe(r).revisado }).then(pintar); });
       tr.addEventListener("dblclick", (ev) => {
@@ -1200,7 +1257,6 @@ export function iniciarAtencionCliente(contenedor, datosUsuario, uid) {
           ${dato("Unidad", r0.unidad)}${dato("Línea", r0.linea)}${dato("Cliente", r0.cliente)}
           ${dato("Cita", r0.cita)}${dato("Entrada a patio", r0.entrada)}${dato("Horas en patio (pegado)", r0.horas != null ? r0.horas + " h" : "")}
           ${dato("Estatus remolque", r0.status)}${dato("Factura", kb.factura)}${dato("Estatus demora", kb.estatus)}
-          ${(() => { const vj = viajeDe(r0); return vj ? `${dato("Viaje" + (vj.estado === "rev" ? " (por revisar)" : ""), `${vj.viaje} · ${vj.ruta || ""}`)}${dato("Kms viaje", vj.kms)}${dato("No. liquidación", vj.liq || "Sin liquidar")}` : dato("Viaje", "Sin pegar la tabla de viajes"); })()}
           ${ord ? `${dato("Correo LW" + (ord.estado === "rev" ? " (por revisar)" : ""), `Orden LW ${ord.o.orden || "—"}`)}${dato("Cita / folio del correo", `${ord.o.cita || ord.o.fechaCita || ""}${ord.o.folioCita ? " · folio " + ord.o.folioCita : ""}`)}` : dato("Correo LW", "Sin correo capturado")}
         </div>
         <div class="ac-edit"><h4>✎ Corregir orden y cliente</h4><div class="g g2">
